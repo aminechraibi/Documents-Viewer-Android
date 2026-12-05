@@ -1,0 +1,14 @@
+{
+  "name": "Python & Shell",
+  "scopeName": "source.script_family",
+  "patterns": [
+    { "name": "comment.line.number-sign", "match": "#.*$" },
+    { "name": "string.quoted.triple", "begin": "\"\"\"", "end": "\"\"\"" },
+    { "name": "string.quoted.double", "begin": "\"", "end": "\"", "patterns": [{ "name": "constant.character.escape", "match": "\\\\." }] },
+    { "name": "string.quoted.single", "begin": "'", "end": "'", "patterns": [{ "name": "constant.character.escape", "match": "\\\\." }] },
+    { "name": "constant.numeric", "match": "\\b[0-9]+(\\.[0-9]+)?\\b" },
+    { "name": "constant.language", "match": "\\b(True|False|None|true|false)\\b" },
+    { "name": "keyword.control", "match": "\\b(def|class|if|elif|else|fi|then|for|while|do|done|case|esac|in|return|import|from|as|with|try|except|finally|raise|pass|break|continue|async|await|lambda|export|local|echo|exit|function)\\b" },
+    { "name": "entity.name.function", "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()" }
+  ]
+}

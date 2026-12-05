@@ -1,0 +1,18 @@
+{
+  "name": "Data & Markup",
+  "scopeName": "source.data_markup",
+  "patterns": [
+    { "name": "comment.block.xml", "begin": "<!--", "end": "-->" },
+    { "name": "comment.line.number-sign", "match": "(^|\\s)#.*$" },
+    { "name": "support.type.property-name", "match": "\"([^\"\\\\]|\\\\.)*\"\\s*(?=:)" },
+    { "name": "support.type.property-name", "match": "^\\s*[A-Za-z0-9_.-]+\\s*(?=[:=])" },
+    { "name": "entity.name.tag", "match": "</?[A-Za-z0-9:_-]+" },
+    { "name": "entity.other.attribute-name", "match": "\\b[A-Za-z0-9:_-]+(?=\\s*=)" },
+    { "name": "string.quoted.double", "begin": "\"", "end": "\"", "patterns": [{ "name": "constant.character.escape", "match": "\\\\." }] },
+    { "name": "constant.numeric", "match": "\\b-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?\\b" },
+    { "name": "constant.language", "match": "\\b(true|false|null|TRUE|FALSE|NULL|SELECT|FROM|WHERE|JOIN|INSERT|UPDATE|DELETE|CREATE|TABLE|ORDER|BY|GROUP|LIMIT)\\b" },
+    { "name": "markup.heading", "match": "^#{1,6}\\s+.*$" },
+    { "name": "markup.inserted", "match": "^\\+.*$" },
+    { "name": "markup.deleted", "match": "^-.*$" }
+  ]
+}

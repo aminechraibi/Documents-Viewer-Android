@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src https://appassets.androidplatform.net 'unsafe-inline'; style-src 'unsafe-inline' https://appassets.androidplatform.net; img-src data:; connect-src https://appassets.androidplatform.net;" />
+  <style>
+    :root {
+      --bg: #ffffff;
+      --surface: #f8fafc;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --header-bg: #f1f5f9;
+      --accent: #2563eb;
+      --accent-soft: #dbeafe;
+      --zebra: #f8fafc;
+      --match-bg: #fde047;
+      --match-text: #0f172a;
+    }
+    body.dark {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --border: #334155;
+      --header-bg: #1e293b;
+      --accent: #60a5fa;
+      --accent-soft: #1e3a5f;
+      --zebra: #131c31;
+      --match-bg: #facc15;
+      --match-text: #0f172a;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: sans-serif;
+      font-size: 13px;
+    }
+    #toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 6px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    #tabs {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+    }
+    .tab-btn {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: var(--accent);
+    }
+    #pager {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .page-controls {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .page-btn {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .page-btn:disabled { opacity: 0.4; }
+    #status {
+      padding: 24px 16px;
+      text-align: center;
+      color: var(--muted);
+    }
+    #table-wrap {
+      overflow: auto;
+      width: 100%;
+    }
+    table {
+      border-collapse: collapse;
+      min-width: 100%;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 6px 8px;
+      max-width: 280px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: pre-wrap;
+      word-break: break-word;
+      vertical-align: top;
+    }
+    th {
+      background: var(--header-bg);
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 11px;
+      text-align: center;
+    }
+    tbody tr:nth-child(even) td {
+      background: var(--zebra);
+    }
+    td.num { text-align: right; }
+    td.row-hdr {
+      background: var(--header-bg) !important;
+      color: var(--muted);
+      font-weight: 600;
+      text-align: right;
+      font-size: 11px;
+      width: 44px;
+      min-width: 44px;
+    }
+    td.match {
+      background: var(--match-bg) !important;
+      color: var(--match-text) !important;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div id="toolbar" style="display:none;">
+    <div id="tabs"></div>
+    <div id="pager">
+      <span id="sheet-meta"></span>
+      <div class="page-controls" id="page-controls" style="display:none;">
+        <button class="page-btn" id="prev-btn">Prev</button>
+        <span id="page-label"></span>
+        <button class="page-btn" id="next-btn">Next</button>
+      </div>
+    </div>
+  </div>
+  <div id="status">Loading workbook…</div>
+  <div id="table-wrap"></div>
+
+  <script src="/assets/office_viewer/xlsx.full.min.js"></script>
+  <script>
+    (function () {
+      const PAGE_ROWS = 250;
+      const MAX_COLS = 100;
+      const params = new URLSearchParams(window.location.search);
+      const token = params.get('token') || '';
+      const isDark = params.get('theme') === 'dark';
+      let searchTerm = (params.get('q') || '').trim().toLowerCase();
+      if (isDark) document.body.classList.add('dark');
+
+      const toolbarEl = document.getElementById('toolbar');
+      const tabsEl = document.getElementById('tabs');
+      const metaEl = document.getElementById('sheet-meta');
+      const pagerControls = document.getElementById('page-controls');
+      const pageLabel = document.getElementById('page-label');
+      const prevBtn = document.getElementById('prev-btn');
+      const nextBtn = document.getElementById('next-btn');
+      const statusEl = document.getElementById('status');
+      const tableWrap = document.getElementById('table-wrap');
+
+      let workbook = null;
+      let activeSheetIdx = 0;
+      let activePage = 0;
+
+      function colName(c) {
+        let s = '';
+        let n = c + 1;
+        while (n > 0) {
+          const m = (n - 1) % 26;
+          s = String.fromCharCode(65 + m) + s;
+          n = Math.floor((n - 1) / 26);
+        }
+        return s;
+      }
+
+      function renderTabs() {
+        tabsEl.textContent = '';
+        workbook.SheetNames.forEach((name, idx) => {
+          const btn = document.createElement('button');
+          btn.className = 'tab-btn' + (idx === activeSheetIdx ? ' active' : '');
+          btn.textContent = name;
+          btn.onclick = () => {
+            activeSheetIdx = idx;
+            activePage = 0;
+            renderTabs();
+            renderActiveSheet();
+          };
+          tabsEl.appendChild(btn);
+        });
+      }
+
+      function renderActiveSheet() {
+        if (!workbook) return;
+        const sheetName = workbook.SheetNames[activeSheetIdx];
+        const ws = workbook.Sheets[sheetName];
+        tableWrap.textContent = '';
+
+        if (!ws || !ws['!ref']) {
+          metaEl.textContent = sheetName + ' • Empty sheet';
+          pagerControls.style.display = 'none';
+          const empty = document.createElement('div');
+          empty.id = 'status';
+          empty.textContent = 'This sheet contains no cells.';
+          tableWrap.appendChild(empty);
+          return;
+        }
+
+        const range = XLSX.utils.decode_range(ws['!ref']);
+        const totalRows = Math.max(0, range.e.r - range.s.r + 1);
+        const totalCols = Math.min(MAX_COLS, Math.max(1, range.e.c - range.s.c + 1));
+        const totalPages = Math.max(1, Math.ceil(totalRows / PAGE_ROWS));
+        if (activePage >= totalPages) activePage = totalPages - 1;
+
+        const rStart = range.s.r + activePage * PAGE_ROWS;
+        const rEnd = Math.min(range.e.r, rStart + PAGE_ROWS - 1);
+        const cStart = range.s.c;
+        const cEnd = cStart + totalCols - 1;
+
+        const colTruncNote = (range.e.c - range.s.c + 1) > MAX_COLS ? ' (first ' + MAX_COLS + ' cols)' : '';
+        metaEl.textContent = sheetName + ' • ' + totalRows + ' rows × ' + (range.e.c - range.s.c + 1) + ' cols' + colTruncNote;
+
+        if (totalPages > 1) {
+          pagerControls.style.display = 'flex';
+          pageLabel.textContent = 'Page ' + (activePage + 1) + '/' + totalPages;
+          prevBtn.disabled = activePage <= 0;
+          nextBtn.disabled = activePage >= totalPages - 1;
+        } else {
+          pagerControls.style.display = 'none';
+        }
+
+        const merges = ws['!merges'] || [];
+        const skipMap = new Set();
+        const spanMap = new Map();
+        for (const m of merges) {
+          if (m.e.r < rStart || m.s.r > rEnd || m.e.c < cStart || m.s.c > cEnd) continue;
+          const sr = Math.max(m.s.r, rStart);
+          const sc = Math.max(m.s.c, cStart);
+          const er = Math.min(m.e.r, rEnd);
+          const ec = Math.min(m.e.c, cEnd);
+          spanMap.set(sr + ':' + sc, { rowspan: er - sr + 1, colspan: ec - sc + 1 });
+          for (let rr = sr; rr <= er; rr++) {
+            for (let cc = sc; cc <= ec; cc++) {
+              if (rr !== sr || cc !== sc) skipMap.add(rr + ':' + cc);
+            }
+          }
+        }
+
+        const table = document.createElement('table');
+        const thead = document.createElement('thead');
+        const headRow = document.createElement('tr');
+        const corner = document.createElement('th');
+        corner.textContent = '#';
+        headRow.appendChild(corner);
+        for (let c = cStart; c <= cEnd; c++) {
+          const th = document.createElement('th');
+          th.textContent = colName(c);
+          headRow.appendChild(th);
+        }
+        thead.appendChild(headRow);
+        table.appendChild(thead);
+
+        const tbody = document.createElement('tbody');
+        for (let r = rStart; r <= rEnd; r++) {
+          const tr = document.createElement('tr');
+          const rowHdr = document.createElement('td');
+          rowHdr.className = 'row-hdr';
+          rowHdr.textContent = String(r + 1);
+          tr.appendChild(rowHdr);
+
+          for (let c = cStart; c <= cEnd; c++) {
+            const key = r + ':' + c;
+            if (skipMap.has(key)) continue;
+            const td = document.createElement('td');
+            const span = spanMap.get(key);
+            if (span) {
+              if (span.rowspan > 1) td.rowSpan = span.rowspan;
+              if (span.colspan > 1) td.colSpan = span.colspan;
+            }
+            const addr = XLSX.utils.encode_cell({ r: r, c: c });
+            const cell = ws[addr];
+            let formatted = '';
+            if (cell) {
+              formatted = (typeof cell.w === 'string') ? cell.w : (cell.v != null ? String(cell.v) : '');
+              if (cell.t === 'n') td.classList.add('num');
+            }
+            if (searchTerm && formatted.toLowerCase().includes(searchTerm)) {
+              td.classList.add('match');
+            }
+            td.textContent = formatted;
+            tr.appendChild(td);
+          }
+          tbody.appendChild(tr);
+        }
+        table.appendChild(tbody);
+        tableWrap.appendChild(table);
+      }
+
+      prevBtn.onclick = () => {
+        if (activePage > 0) {
+          activePage--;
+          renderActiveSheet();
+        }
+      };
+      nextBtn.onclick = () => {
+        activePage++;
+        renderActiveSheet();
+      };
+
+      window.setDocumentTheme = function (dark) {
+        document.body.classList.toggle('dark', !!dark);
+      };
+
+      window.setSearchQuery = function (q) {
+        searchTerm = (q || '').trim().toLowerCase();
+        renderActiveSheet();
+      };
+
+      async function boot() {
+        try {
+          if (!token) throw new Error('Missing workbook token');
+          const res = await fetch('/doc/' + encodeURIComponent(token));
+          if (!res.ok) throw new Error('Unable to read local spreadsheet (' + res.status + ')');
+          const buffer = await res.arrayBuffer();
+          if (!window.XLSX) throw new Error('SheetJS engine failed to load');
+          workbook = XLSX.read(new Uint8Array(buffer), { type: 'array', dense: false });
+          if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
+            throw new Error('No worksheets found in workbook.');
+          }
+          statusEl.style.display = 'none';
+          toolbarEl.style.display = 'flex';
+          renderTabs();
+          renderActiveSheet();
+          window.OfficeBridge?.onLoaded(workbook.SheetNames.length);
+        } catch (err) {
+          const msg = (err && err.message) ? err.message : 'Unable to open spreadsheet.';
+          statusEl.textContent = msg;
+          statusEl.style.color = '#ef4444';
+          window.OfficeBridge?.onError(msg);
+        }
+      }
+      boot();
+    })();
+  </script>
+</body>
+</html>

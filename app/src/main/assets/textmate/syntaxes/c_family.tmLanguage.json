@@ -1,0 +1,16 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "C-Like Source",
+  "scopeName": "source.c_family",
+  "patterns": [
+    { "name": "comment.line.double-slash", "match": "//.*$" },
+    { "name": "comment.block", "begin": "/\\*", "end": "\\*/" },
+    { "name": "string.quoted.double", "begin": "\"", "end": "\"", "patterns": [{ "name": "constant.character.escape", "match": "\\\\." }] },
+    { "name": "string.quoted.single", "begin": "'", "end": "'", "patterns": [{ "name": "constant.character.escape", "match": "\\\\." }] },
+    { "name": "constant.numeric", "match": "\\b(0x[0-9a-fA-F_]+|[0-9][0-9_]*(\\.[0-9_]+)?[fFdDlLuU]*)\\b" },
+    { "name": "constant.language", "match": "\\b(true|false|null|nullptr|None|nil|self|this|super)\\b" },
+    { "name": "keyword.control", "match": "\\b(if|else|when|switch|case|default|for|while|do|break|continue|return|try|catch|finally|throw|throws|import|package|include|using|namespace|export|from|as|is|in|out|await|async|yield|match)\\b" },
+    { "name": "storage.type", "match": "\\b(fun|fn|def|function|class|interface|object|struct|enum|trait|impl|type|val|var|let|const|static|final|public|private|protected|internal|override|abstract|sealed|data|open|suspend|inline|void|int|long|float|double|boolean|bool|char|byte|short|string|String|Int|Long|Boolean)\\b" },
+    { "name": "entity.name.function", "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()" }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Documents Viewer",
+  "description": "Read-only offline document viewer for PDF, text, source code, Markdown, HTML, structured data, EPUB, and Office inspection.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

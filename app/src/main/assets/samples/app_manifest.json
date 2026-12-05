@@ -1,0 +1,32 @@
+{
+  "application": {
+    "name": "Documents Viewer",
+    "version": "1.0",
+    "offlineOnly": true,
+    "supportedSchemes": ["content", "file"]
+  },
+  "securityLimits": {
+    "maxZipEntries": 8192,
+    "maxZipEntryMb": 16,
+    "maxTreeDepth": 64,
+    "maxJsonNodes": 20000,
+    "allowExternalNetwork": false
+  },
+  "renderers": [
+    {
+      "id": "pdf",
+      "engine": "android.graphics.pdf.PdfRenderer",
+      "capabilities": ["thumbnails", "pinchZoom", "pageJump"]
+    },
+    {
+      "id": "structured_data",
+      "formats": ["json", "jsonl", "xml", "yaml", "toml"],
+      "capabilities": ["treeView", "prettySource", "search"]
+    },
+    {
+      "id": "office_odf",
+      "formats": ["pptx", "odp", "docx", "xlsx", "odt", "ods"],
+      "speakerNotes": true
+    }
+  ]
+}

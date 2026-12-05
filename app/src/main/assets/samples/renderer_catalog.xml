@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<catalog version="2026.12" offline="true">
+  <renderer id="pdf" category="Paged">
+    <title>PDF Renderer</title>
+    <formats>pdf</formats>
+    <features>
+      <feature name="thumbnails" enabled="true" />
+      <feature name="zoom" min="1.0" max="3.0" />
+      <feature name="textSearch" enabled="true" />
+    </features>
+  </renderer>
+  <renderer id="epub" category="Reflowable">
+    <title>EPUB Reader</title>
+    <formats>epub</formats>
+    <features>
+      <feature name="chapterToc" enabled="true" />
+      <feature name="fontScale" enabled="true" />
+    </features>
+  </renderer>
+  <renderer id="code" category="Source">
+    <title>Text &amp; Code Viewer</title>
+    <formats>kt,java,py,js,ts,sql,sh,xml,yaml</formats>
+    <features>
+      <feature name="sparseLineIndex" stride="256" />
+      <feature name="encodingSwitch" encodings="UTF-8,UTF-16LE,ISO-8859-1" />
+    </features>
+  </renderer>
+</catalog>

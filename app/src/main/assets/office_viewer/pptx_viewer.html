@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src https://appassets.androidplatform.net 'unsafe-inline'; style-src 'unsafe-inline' https://appassets.androidplatform.net; img-src data: blob: https://appassets.androidplatform.net; font-src data: https://appassets.androidplatform.net; connect-src https://appassets.androidplatform.net;" />
+  <style>
+    :root {
+      --canvas-bg: #e2e8f0;
+      --text-color: #1e293b;
+      --muted-color: #475569;
+    }
+    body.dark {
+      --canvas-bg: #0f172a;
+      --text-color: #e2e8f0;
+      --muted-color: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--canvas-bg);
+      color: var(--text-color);
+      font-family: sans-serif;
+    }
+    #viewport {
+      width: 100%;
+      min-height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 12px;
+      overflow: auto;
+    }
+    #status {
+      font-size: 14px;
+      color: var(--muted-color);
+      text-align: center;
+      padding: 20px;
+    }
+    .slide-outer {
+      position: relative;
+      box-shadow: 0 4px 18px rgba(15, 23, 42, 0.25);
+      border-radius: 4px;
+      overflow: hidden;
+      background: #ffffff;
+    }
+    .slide-canvas {
+      position: relative;
+      transform-origin: top left;
+      overflow: hidden;
+    }
+    .slide-el {
+      position: absolute;
+      overflow: hidden;
+    }
+    .slide-text {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      word-break: break-word;
+    }
+    .slide-text p { margin: 0; }
+    .slide-table {
+      border-collapse: collapse;
+      width: 100%;
+      height: 100%;
+      table-layout: fixed;
+    }
+    .slide-table td, .slide-table th {
+      padding: 3px 5px;
+      vertical-align: middle;
+      overflow: hidden;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport">
+    <div id="status">Rendering PowerPoint slide…</div>
+  </div>
+
+  <script src="/assets/office_viewer/jszip.min.js"></script>
+  <script src="/assets/office_viewer/pptxtojson.umd.js"></script>
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+      const token = params.get('token') || '';
+      const isDark = params.get('theme') === 'dark';
+      let currentIndex = parseInt(params.get('slide') || '0', 10) || 0;
+      let userScale = parseFloat(params.get('scale') || '1') || 1;
+      if (isDark) document.body.classList.add('dark');
+
+      const viewport = document.getElementById('viewport');
+      const statusEl = document.getElementById('status');
+      let parsedDeck = null;
+
+      const ALLOWED_TAGS = new Set(['P', 'SPAN', 'BR', 'B', 'I', 'U', 'S', 'STRONG', 'EM', 'UL', 'OL', 'LI', 'DIV', 'SUB', 'SUP']);
+      const ALLOWED_STYLE_PROPS = new Set([
+        'color', 'background-color', 'font-size', 'font-family', 'font-weight',
+        'font-style', 'text-decoration', 'text-align', 'white-space', 'tab-size',
+        'margin-top', 'margin-bottom', 'margin-left', 'margin-right', 'line-height'
+      ]);
+
+      function sanitizeRichHtml(rawHtml) {
+        if (!rawHtml) return '';
+        const parser = new DOMParser();
+        const doc = parser.parseFromString('<div>' + rawHtml + '</div>', 'text/html');
+        const root = doc.body.firstChild;
+        if (!root) return '';
+
+        function cleanNode(node) {
+          if (node.nodeType === Node.TEXT_NODE) return document.createTextNode(node.textContent || '');
+          if (node.nodeType !== Node.ELEMENT_NODE) return null;
+          const tag = node.tagName.toUpperCase();
+          if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'IFRAME' || tag === 'OBJECT' || tag === 'EMBED' || tag === 'SVG') {
+            return null;
+          }
+          const out = ALLOWED_TAGS.has(tag) ? document.createElement(tag.toLowerCase()) : document.createElement('span');
+          const styleAttr = node.getAttribute('style');
+          if (styleAttr) {
+            const safeParts = [];
+            for (const decl of styleAttr.split(';')) {
+              const colonIdx = decl.indexOf(':');
+              if (colonIdx <= 0) continue;
+              const prop = decl.slice(0, colonIdx).trim().toLowerCase();
+              const val = decl.slice(colonIdx + 1).trim();
+              if (!ALLOWED_STYLE_PROPS.has(prop)) continue;
+              if (/url\s*\(|expression\s*\(|javascript:/i.test(val)) continue;
+              safeParts.push(prop + ': ' + val);
+            }
+            if (safeParts.length > 0) out.setAttribute('style', safeParts.join('; '));
+          }
+          for (const child of Array.from(node.childNodes)) {
+            const cleaned = cleanNode(child);
+            if (cleaned) out.appendChild(cleaned);
+          }
+          return out;
+        }
+
+        const frag = document.createDocumentFragment();
+        for (const child of Array.from(root.childNodes)) {
+          const cleaned = cleanNode(child);
+          if (cleaned) frag.appendChild(cleaned);
+        }
+        return frag;
+      }
+
+      function applyFill(targetStyle, fill) {
+        if (!fill) return;
+        if (fill.type === 'color' && typeof fill.value === 'string') {
+          targetStyle.backgroundColor = fill.value;
+        } else if (fill.type === 'gradient' && fill.value && Array.isArray(fill.value.colors) && fill.value.colors.length > 0) {
+          const stops = fill.value.colors.map(c => (c.color || '#ffffff') + ' ' + (c.pos || '0%')).join(', ');
+          const angle = typeof fill.value.rot === 'number' ? fill.value.rot + 'deg' : '180deg';
+          targetStyle.backgroundImage = 'linear-gradient(' + angle + ', ' + stops + ')';
+        } else if (fill.type === 'image' && fill.value && typeof fill.value.picBase64 === 'string' && fill.value.picBase64.startsWith('data:image/')) {
+          targetStyle.backgroundImage = 'url("' + fill.value.picBase64.replace(/"/g, '') + '")';
+          targetStyle.backgroundSize = 'cover';
+          targetStyle.backgroundPosition = 'center';
+        }
+      }
+
+      function createElementNode(el) {
+        if (!el || typeof el !== 'object') return null;
+        if (el.type === 'group' && Array.isArray(el.elements)) {
+          const grp = document.createElement('div');
+          grp.className = 'slide-el';
+          grp.style.left = (el.left || 0) + 'px';
+          grp.style.top = (el.top || 0) + 'px';
+          grp.style.width = (el.width || 0) + 'px';
+          grp.style.height = (el.height || 0) + 'px';
+          for (const child of el.elements) {
+            const node = createElementNode(child);
+            if (node) grp.appendChild(node);
+          }
+          return grp;
+        }
+
+        const box = document.createElement('div');
+        box.className = 'slide-el';
+        const left = el.left || 0;
+        const top = el.top || 0;
+        const width = Math.max(1, el.width || 1);
+        const height = Math.max(1, el.height || 1);
+        box.style.left = left + 'px';
+        box.style.top = top + 'px';
+        box.style.width = width + 'px';
+        box.style.height = height + 'px';
+
+        const transforms = [];
+        if (el.rotate) transforms.push('rotate(' + el.rotate + 'deg)');
+        if (el.isFlipH) transforms.push('scaleX(-1)');
+        if (el.isFlipV) transforms.push('scaleY(-1)');
+        if (transforms.length > 0) box.style.transform = transforms.join(' ');
+
+        applyFill(box.style, el.fill);
+
+        if (el.borderWidth && el.borderWidth > 0 && el.borderColor) {
+          box.style.border = el.borderWidth + 'px ' + (el.borderType || 'solid') + ' ' + el.borderColor;
+        }
+
+        if (el.type === 'image' && typeof el.src === 'string' && el.src.startsWith('data:image/')) {
+          const img = document.createElement('img');
+          img.src = el.src;
+          img.style.width = '100%';
+          img.style.height = '100%';
+          img.style.objectFit = 'contain';
+          box.appendChild(img);
+          return box;
+        }
+
+        if (el.type === 'line') {
+          const svgNs = 'http://www.w3.org/2000/svg';
+          const svg = document.createElementNS(svgNs, 'svg');
+          svg.setAttribute('width', String(width));
+          svg.setAttribute('height', String(height));
+          const line = document.createElementNS(svgNs, 'line');
+          line.setAttribute('x1', '0');
+          line.setAttribute('y1', '0');
+          line.setAttribute('x2', String(width));
+          line.setAttribute('y2', String(height));
+          line.setAttribute('stroke', el.borderColor || '#334155');
+          line.setAttribute('stroke-width', String(Math.max(1, el.borderWidth || 1)));
+          svg.appendChild(line);
+          box.appendChild(svg);
+          return box;
+        }
+
+        if (el.type === 'table' && Array.isArray(el.data)) {
+          const table = document.createElement('table');
+          table.className = 'slide-table';
+          for (const row of el.data) {
+            if (!Array.isArray(row)) continue;
+            const tr = document.createElement('tr');
+            for (const cell of row) {
+              if (cell && (cell.rowSpan === 0 || cell.colSpan === 0)) continue;
+              const td = document.createElement('td');
+              if (cell && cell.rowSpan > 1) td.rowSpan = cell.rowSpan;
+              if (cell && cell.colSpan > 1) td.colSpan = cell.colSpan;
+              if (cell && cell.fillColor) td.style.backgroundColor = cell.fillColor;
+              td.style.border = '1px solid ' + (el.borderColor || '#cbd5e1');
+              if (cell && cell.text) {
+                td.appendChild(sanitizeRichHtml(cell.text));
+              }
+              tr.appendChild(td);
+            }
+            table.appendChild(tr);
+          }
+          box.appendChild(table);
+          return box;
+        }
+
+        if (el.shapType === 'ellipse') {
+          box.style.borderRadius = '50%';
+        } else if (el.shapType === 'roundRect') {
+          box.style.borderRadius = '10px';
+        }
+
+        if (el.content) {
+          const textDiv = document.createElement('div');
+          textDiv.className = 'slide-text';
+          const inset = el.textInset || { l: 4, t: 2, r: 4, b: 2 };
+          textDiv.style.padding = (inset.t || 2) + 'px ' + (inset.r || 4) + 'px ' + (inset.b || 2) + 'px ' + (inset.l || 4) + 'px';
+          if (el.vAlign === 'mid') textDiv.style.justifyContent = 'center';
+          else if (el.vAlign === 'down' || el.vAlign === 'b') textDiv.style.justifyContent = 'flex-end';
+          else textDiv.style.justifyContent = 'flex-start';
+          textDiv.appendChild(sanitizeRichHtml(el.content));
+          box.appendChild(textDiv);
+        }
+
+        return box;
+      }
+
+      function renderActiveSlide() {
+        if (!parsedDeck) return;
+        const slides = parsedDeck.slides || [];
+        viewport.textContent = '';
+
+        if (slides.length === 0) {
+          const empty = document.createElement('div');
+          empty.id = 'status';
+          empty.textContent = 'This presentation contains 0 slides.';
+          viewport.appendChild(empty);
+          return;
+        }
+
+        const idx = Math.max(0, Math.min(slides.length - 1, currentIndex));
+        const slide = slides[idx];
+        const sw = (parsedDeck.size && parsedDeck.size.width) ? parsedDeck.size.width : 720;
+        const sh = (parsedDeck.size && parsedDeck.size.height) ? parsedDeck.size.height : 540;
+
+        const availW = Math.max(240, window.innerWidth - 24);
+        const availH = Math.max(180, window.innerHeight - 24);
+        const fitScale = Math.min(availW / sw, availH / sh) * userScale;
+
+        const outer = document.createElement('div');
+        outer.className = 'slide-outer';
+        outer.style.width = Math.round(sw * fitScale) + 'px';
+        outer.style.height = Math.round(sh * fitScale) + 'px';
+
+        const canvas = document.createElement('div');
+        canvas.className = 'slide-canvas';
+        canvas.style.width = sw + 'px';
+        canvas.style.height = sh + 'px';
+        canvas.style.transform = 'scale(' + fitScale.toFixed(5) + ')';
+        applyFill(canvas.style, slide.fill || { type: 'color', value: '#FFFFFF' });
+
+        const layoutEls = Array.isArray(slide.layoutElements) ? slide.layoutElements : [];
+        const slideEls = Array.isArray(slide.elements) ? slide.elements : [];
+        const combined = layoutEls.concat(slideEls).slice().sort((a, b) => (a.order || 0) - (b.order || 0));
+
+        for (const el of combined) {
+          const node = createElementNode(el);
+          if (node) canvas.appendChild(node);
+        }
+
+        outer.appendChild(canvas);
+        viewport.appendChild(outer);
+      }
+
+      window.renderSlide = function (idx) {
+        currentIndex = Number(idx) || 0;
+        renderActiveSlide();
+      };
+
+      window.setDocumentTheme = function (dark) {
+        document.body.classList.toggle('dark', !!dark);
+      };
+
+      window.setZoomScale = function (scale) {
+        userScale = Math.max(0.5, Math.min(3.0, Number(scale) || 1));
+        renderActiveSlide();
+      };
+
+      window.addEventListener('resize', renderActiveSlide);
+
+      async function boot() {
+        try {
+          if (!token) throw new Error('Missing presentation token');
+          const res = await fetch('/doc/' + encodeURIComponent(token));
+          if (!res.ok) throw new Error('Unable to read local presentation (' + res.status + ')');
+          const buffer = await res.arrayBuffer();
+          if (!window.pptxtojson || typeof window.pptxtojson.parse !== 'function') {
+            throw new Error('pptxtojson engine failed to load');
+          }
+          parsedDeck = await window.pptxtojson.parse(buffer);
+          statusEl.style.display = 'none';
+          renderActiveSlide();
+          requestAnimationFrame(renderActiveSlide);
+          const count = (parsedDeck.slides && parsedDeck.slides.length) ? parsedDeck.slides.length : 0;
+          window.OfficeBridge?.onLoaded(count);
+        } catch (err) {
+          const msg = (err && err.message) ? err.message : 'Unable to render PPTX deck.';
+          statusEl.textContent = msg;
+          statusEl.style.color = '#ef4444';
+          window.OfficeBridge?.onError(msg);
+        }
+      }
+      boot();
+    })();
+  </script>
+</body>
+</html>

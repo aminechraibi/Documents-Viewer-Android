@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Offline Document Architecture Brief</title>
+</head>
+<body>
+  <header>
+    <h1>Offline Document Architecture Brief</h1>
+    <p>Sanitized HTML preview rendered safely offline with zero remote network calls.</p>
+  </header>
+
+  <section>
+    <h2>Security &amp; Isolation Guarantees</h2>
+    <ul>
+      <li><strong>Bounded ZIP inspection:</strong> Rejects path traversal (<code>../</code>) and excessive decompression ratios.</li>
+      <li><strong>XML hardening:</strong> Disables DTD and external general/parameter entities across parsers.</li>
+      <li><strong>CSP sandbox:</strong> Blocks external scripts, frames, and remote image requests in HTML previews.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Renderer Latency Targets</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Document Type</th>
+          <th>Engine</th>
+          <th>Target First Frame</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>PDF</td>
+          <td>Android PdfRenderer</td>
+          <td>&lt; 120 ms</td>
+        </tr>
+        <tr>
+          <td>CSV / TSV</td>
+          <td>Streaming Apache Commons CSV</td>
+          <td>&lt; 80 ms</td>
+        </tr>
+        <tr>
+          <td>JSON / XML</td>
+          <td>Android JsonReader / KXmlParser</td>
+          <td>&lt; 60 ms</td>
+        </tr>
+        <tr>
+          <td>Source Code</td>
+          <td>TextMate Grammar + Sparse Line Index</td>
+          <td>&lt; 90 ms</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <blockquote>
+    Tip: Switch between <strong>Rendered Preview</strong> and <strong>Raw HTML Source</strong> using the toolbar toggle above.
+  </blockquote>
+</body>
+</html>

@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src https://appassets.androidplatform.net 'unsafe-inline'; style-src 'unsafe-inline' https://appassets.androidplatform.net; img-src data: blob: https://appassets.androidplatform.net; font-src data: https://appassets.androidplatform.net; connect-src https://appassets.androidplatform.net;" />
+  <style>
+    :root {
+      --canvas-bg: #eef2f6;
+      --text-color: #1e293b;
+      --muted-color: #64748b;
+    }
+    body.dark {
+      --canvas-bg: #0f172a;
+      --text-color: #e2e8f0;
+      --muted-color: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--canvas-bg);
+      color: var(--text-color);
+      font-family: sans-serif;
+      min-height: 100%;
+    }
+    #status {
+      padding: 24px 16px;
+      text-align: center;
+      color: var(--muted-color);
+      font-size: 14px;
+    }
+    #stage {
+      width: 100%;
+      overflow-x: auto;
+      padding: 8px 0 24px 0;
+    }
+    #stage .docx-wrapper {
+      background: transparent !important;
+      padding: 8px !important;
+      align-items: center !important;
+    }
+    #stage .docx-wrapper > section.docx {
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.14) !important;
+      margin-bottom: 14px !important;
+    }
+  </style>
+</head>
+<body>
+  <div id="status">Rendering Word document…</div>
+  <div id="stage"></div>
+  <script src="/assets/office_viewer/jszip.min.js"></script>
+  <script src="/assets/office_viewer/docx-preview.min.js"></script>
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+      const token = params.get('token') || '';
+      const isDark = params.get('theme') === 'dark';
+      let userScale = parseFloat(params.get('scale') || '1') || 1;
+      if (isDark) document.body.classList.add('dark');
+
+      const statusEl = document.getElementById('status');
+      const stageEl = document.getElementById('stage');
+
+      function applyResponsiveZoom() {
+        const wrapper = stageEl.querySelector('.docx-wrapper');
+        if (!wrapper) return;
+        const firstPage = wrapper.querySelector('section.docx');
+        if (!firstPage) return;
+        const naturalWidth = firstPage.offsetWidth || 794;
+        const availWidth = Math.max(240, window.innerWidth - 20);
+        const fitZoom = Math.min(1.0, availWidth / naturalWidth);
+        wrapper.style.zoom = String((fitZoom * userScale).toFixed(4));
+      }
+
+      window.setDocumentTheme = function (dark) {
+        document.body.classList.toggle('dark', !!dark);
+      };
+
+      window.setZoomScale = function (scale) {
+        userScale = Math.max(0.5, Math.min(3.0, Number(scale) || 1));
+        applyResponsiveZoom();
+      };
+
+      window.addEventListener('resize', applyResponsiveZoom);
+
+      async function boot() {
+        try {
+          if (!token) throw new Error('Missing document session token');
+          const res = await fetch('/doc/' + encodeURIComponent(token));
+          if (!res.ok) throw new Error('Unable to read local document stream (' + res.status + ')');
+          const buffer = await res.arrayBuffer();
+          if (!window.docx || typeof window.docx.renderAsync !== 'function') {
+            throw new Error('docx-preview engine failed to initialize');
+          }
+          await window.docx.renderAsync(buffer, stageEl, null, {
+            className: 'docx',
+            inWrapper: true,
+            ignoreWidth: false,
+            ignoreHeight: false,
+            ignoreFonts: false,
+            breakPages: true,
+            experimental: false,
+            trimXmlDeclaration: true,
+            useBase64URL: true
+          });
+          statusEl.style.display = 'none';
+          applyResponsiveZoom();
+          requestAnimationFrame(applyResponsiveZoom);
+          const pages = stageEl.querySelectorAll('section.docx').length || 1;
+          window.OfficeBridge?.onLoaded(pages);
+        } catch (err) {
+          const msg = (err && err.message) ? err.message : 'Unable to render DOCX document.';
+          statusEl.textContent = msg;
+          statusEl.style.color = '#ef4444';
+          window.OfficeBridge?.onError(msg);
+        }
+      }
+      boot();
+    })();
+  </script>
+</body>
+</html>
