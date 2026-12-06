@@ -33,6 +33,26 @@ class MainActivityAndNavigationUiTest {
     val tempFolder = TemporaryFolder()
 
     @get:Rule(order = 1)
+    val cleanStateRule = object : org.junit.rules.ExternalResource() {
+        override fun before() {
+            val app = ApplicationProvider.getApplicationContext<Application>() as DocumentsViewerApplication
+            kotlinx.coroutines.runBlocking {
+                app.container.libraryRepository.clearHistory()
+                app.container.libraryRepository.clearBookmarks()
+                app.container.preferencesRepository.update { com.example.core.model.UserPreferences() }
+            }
+        }
+
+        override fun after() {
+            val app = ApplicationProvider.getApplicationContext<Application>() as DocumentsViewerApplication
+            kotlinx.coroutines.runBlocking {
+                app.container.libraryRepository.clearHistory()
+                app.container.libraryRepository.clearBookmarks()
+            }
+        }
+    }
+
+    @get:Rule(order = 2)
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
@@ -42,6 +62,10 @@ class MainActivityAndNavigationUiTest {
         // Home screen renders without built-in samples and shows empty-state prompt
         composeRule.onNodeWithTag("open_document_fab").assertIsDisplayed()
         composeRule.onNodeWithTag("home_search_input").assertIsDisplayed()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            composeRule.onAllNodes(hasTestTag("empty_open_document_button")).fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("empty_open_document_button").assertIsDisplayed()
 
         // Seed a recent document so we verify list rendering, viewer open, and grid toggle

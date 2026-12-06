@@ -50,6 +50,12 @@ class EndToEndFeatureAndStorageTest {
         container = app.container
     }
 
+    @org.junit.After
+    fun tearDown() = runBlocking {
+        container.libraryRepository.clearHistory()
+        container.libraryRepository.clearBookmarks()
+    }
+
     @Test
     fun `Room history favorites bookmarks and reading position persist end to end`() = runBlocking {
         val repo = container.libraryRepository
