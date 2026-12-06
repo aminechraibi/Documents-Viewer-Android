@@ -36,16 +36,37 @@ class MainActivityAndNavigationUiTest {
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun `launches MainActivity shows built-in samples opens viewer and navigates tabs`() {
+    fun `launches MainActivity shows empty state opens recent document in viewer and navigates tabs`() {
         composeRule.waitForIdle()
 
-        // Home screen renders without LocalActivityResultRegistryOwner crash and shows built-in samples
+        // Home screen renders without built-in samples and shows empty-state prompt
         composeRule.onNodeWithTag("open_document_fab").assertIsDisplayed()
         composeRule.onNodeWithTag("home_search_input").assertIsDisplayed()
-        composeRule.onNodeWithTag("sample_item_viewer_guide.md").assertIsDisplayed()
+        composeRule.onNodeWithTag("empty_open_document_button").assertIsDisplayed()
 
-        // Tap a bundled sample to visualize & inspect it directly in ViewerScreen
-        composeRule.onNodeWithTag("sample_item_viewer_guide.md").performClick()
+        // Seed a recent document so we verify list rendering, viewer open, and grid toggle
+        val viewerApp = ApplicationProvider.getApplicationContext<Application>() as DocumentsViewerApplication
+        val mdFile = copySampleToTemp("sample_md.md")
+        kotlinx.coroutines.runBlocking {
+            viewerApp.container.libraryRepository.recordOpenedDocument(
+                source = com.example.core.model.DocumentSource(
+                    uriString = Uri.fromFile(mdFile).toString(),
+                    displayName = mdFile.name,
+                    mimeType = "text/markdown",
+                    sizeBytes = mdFile.length()
+                ),
+                format = com.example.core.model.DocumentFormat.MARKDOWN,
+                saveToHistory = true
+            )
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            composeRule.onAllNodes(hasText("sample_md.md")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("sample_md.md").assertIsDisplayed()
+
+        // Tap recent document to inspect it directly in ViewerScreen
+        composeRule.onNodeWithText("sample_md.md").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("viewer_back_button").assertIsDisplayed()
         composeRule.onNodeWithTag("viewer_back_button").performClick()

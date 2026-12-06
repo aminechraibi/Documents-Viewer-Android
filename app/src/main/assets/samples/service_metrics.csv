@@ -1,9 +1,0 @@
-Service,Region,Requests_24h,P95_Latency_Ms,Error_Rate_Pct,Status
-AuthGateway,us-east,1842300,18.4,0.02,Healthy
-DocumentParser,eu-west,942110,41.2,0.05,Healthy
-PdfRasterizer,ap-south,615400,67.8,0.11,Healthy
-ZipInspector,us-west,1208500,12.1,0.01,Healthy
-SearchIndexer,eu-central,489200,53.6,0.08,Degraded
-EpubSanitizer,us-east,312900,29.5,0.00,Healthy
-CsvStreamer,ap-northeast,774320,22.9,0.03,Healthy
-NotesExtractor,eu-west,198400,34.7,0.04,Healthy

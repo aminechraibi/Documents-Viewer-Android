@@ -13,8 +13,6 @@ import com.example.core.model.FolderScannedDocument
 import com.example.core.model.RecentDocumentItem
 import com.example.core.model.SortOrder
 import com.example.core.model.ViewMode
-import com.example.core.storage.BundledSampleDocument
-import com.example.core.storage.BundledSampleRepository
 import com.example.core.storage.SafDocumentHelper
 import com.example.core.storage.UserPreferencesRepository
 import kotlinx.coroutines.CancellationException
@@ -40,7 +38,6 @@ enum class HomeCategoryFilter(val label: String, val categories: Set<DocumentCat
 
 data class HomeUiState(
     val recents: List<RecentDocumentItem> = emptyList(),
-    val samples: List<BundledSampleDocument> = emptyList(),
     val folders: List<AuthorizedFolderItem> = emptyList(),
     val scannedFolderDocs: List<FolderScannedDocument> = emptyList(),
     val activeScanFolderName: String? = null,
@@ -55,8 +52,7 @@ data class HomeUiState(
 class HomeViewModel(
     private val libraryRepository: DocumentLibraryRepository,
     private val preferencesRepository: UserPreferencesRepository,
-    private val safHelper: SafDocumentHelper,
-    private val bundledSampleRepository: BundledSampleRepository
+    private val safHelper: SafDocumentHelper
 ) : ViewModel() {
 
     private val searchQuery = MutableStateFlow("")
@@ -68,13 +64,6 @@ class HomeViewModel(
     private val activeScanFolderUri = MutableStateFlow<String?>(null)
     private val isScanning = MutableStateFlow(false)
     private val statusMessage = MutableStateFlow<String?>(null)
-    private val rawSamples = MutableStateFlow<List<BundledSampleDocument>>(emptyList())
-
-    init {
-        viewModelScope.launch {
-            rawSamples.value = bundledSampleRepository.getOrMaterializeSamples()
-        }
-    }
 
     private var scanJob: Job? = null
 
@@ -96,19 +85,17 @@ class HomeViewModel(
         ScanControls(docs, folderName, scanning, msg)
     }
 
-    private val libraryAndSamplesFlow = combine(
+    private val libraryFlow = combine(
         libraryRepository.recentDocumentsFlow,
         libraryRepository.authorizedFoldersFlow,
-        libraryRepository.favoriteDocumentsFlow,
-        rawSamples
-    ) { recents, folders, favorites, samples ->
+        libraryRepository.favoriteDocumentsFlow
+    ) { recents, folders, favorites ->
         val favUris = favorites.mapTo(hashSetOf()) { it.uriString }
-        val enrichedSamples = samples.map { it.copy(isFavorite = it.uriString in favUris) }
-        LibrarySnapshot(recents, folders, enrichedSamples, favUris)
+        LibrarySnapshot(recents, folders, favUris)
     }
 
     val uiState: StateFlow<HomeUiState> = combine(
-        libraryAndSamplesFlow,
+        libraryFlow,
         preferencesRepository.preferencesFlow,
         filterControlsFlow,
         scanControlsFlow
@@ -126,18 +113,6 @@ class HomeViewModel(
             }
             .let { list -> sortRecents(list, activeSort) }
 
-        val filteredSamples = library.samples
-            .filter { sample ->
-                val matchesQuery = filters.query.isBlank() ||
-                    sample.displayName.contains(filters.query, ignoreCase = true) ||
-                    sample.format.displayName.contains(filters.query, ignoreCase = true) ||
-                    sample.description.contains(filters.query, ignoreCase = true)
-                val matchesCat = filters.category == HomeCategoryFilter.ALL ||
-                    sample.format.category in filters.category.categories
-                matchesQuery && matchesCat
-            }
-            .let { list -> sortSamples(list, activeSort) }
-
         val filteredScanned = scan.docs
             .map { doc -> doc.copy(isFavorite = doc.uriString in library.favoriteUris) }
             .filter { doc ->
@@ -150,7 +125,6 @@ class HomeViewModel(
 
         HomeUiState(
             recents = filteredRecents,
-            samples = filteredSamples,
             folders = library.folders,
             scannedFolderDocs = filteredScanned,
             activeScanFolderName = scan.activeFolderName,
@@ -193,19 +167,6 @@ class HomeViewModel(
                 format = item.format,
                 sizeBytes = item.sizeBytes,
                 makeFavorite = !item.isFavorite
-            )
-        }
-    }
-
-    fun toggleSampleFavorite(sample: BundledSampleDocument) {
-        viewModelScope.launch {
-            libraryRepository.setFavorite(
-                uriString = sample.uriString,
-                displayName = sample.displayName,
-                mimeType = sample.mimeType,
-                format = sample.format,
-                sizeBytes = sample.sizeBytes,
-                makeFavorite = !sample.isFavorite
             )
         }
     }
@@ -298,15 +259,6 @@ class HomeViewModel(
         }
     }
 
-    private fun sortSamples(list: List<BundledSampleDocument>, order: SortOrder): List<BundledSampleDocument> {
-        return when (order) {
-            SortOrder.LAST_OPENED -> list
-            SortOrder.NAME_ASC -> list.sortedBy { it.displayName.lowercase() }
-            SortOrder.SIZE_DESC -> list.sortedByDescending { it.sizeBytes }
-            SortOrder.TYPE -> list.sortedWith(compareBy({ it.format.category.displayLabel }, { it.displayName.lowercase() }))
-        }
-    }
-
     private data class FilterControls(
         val query: String,
         val category: HomeCategoryFilter,
@@ -324,7 +276,6 @@ class HomeViewModel(
     private data class LibrarySnapshot(
         val recents: List<RecentDocumentItem>,
         val folders: List<AuthorizedFolderItem>,
-        val samples: List<BundledSampleDocument>,
         val favoriteUris: Set<String>
     )
 
@@ -334,8 +285,7 @@ class HomeViewModel(
             return HomeViewModel(
                 libraryRepository = container.libraryRepository,
                 preferencesRepository = container.preferencesRepository,
-                safHelper = container.safHelper,
-                bundledSampleRepository = container.bundledSampleRepository
+                safHelper = container.safHelper
             ) as T
         }
     }

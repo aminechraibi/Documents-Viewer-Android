@@ -353,15 +353,15 @@ fun HomeScreen(
                         )
                     }
                 }
-            } else if (state.recents.isEmpty() && state.samples.isEmpty()) {
+            } else if (state.recents.isEmpty()) {
                 EmptyStatePanel(
                     icon = Icons.Filled.Description,
                     title = if (state.searchQuery.isNotBlank() || state.selectedCategory != HomeCategoryFilter.ALL) {
                         "No matching documents"
                     } else {
-                        "No documents available"
+                        "No recent documents"
                     },
-                    message = "Open a PDF, source code, Markdown, CSV, EPUB, or Office file from your device offline.",
+                    message = "Open a PDF, Office document, EPUB, CSV, Markdown, or source code file from your device offline.",
                     actionLabel = "Open Document",
                     onAction = { openDocumentLauncher.launch(arrayOf("*/*")) },
                     actionTestTag = "empty_open_document_button"
@@ -378,7 +378,7 @@ fun HomeScreen(
                         item(key = "header_recents") {
                             HomeSectionHeader(
                                 title = "Recent Documents (${state.recents.size})",
-                                subtitle = "Files opened from your device or sample library"
+                                subtitle = "Files opened from your device"
                             )
                         }
                         items(state.recents, key = { "recent_${it.uriString}" }) { item ->
@@ -414,42 +414,6 @@ fun HomeScreen(
                             )
                         }
                     }
-
-                    if (state.samples.isNotEmpty()) {
-                        item(key = "header_samples") {
-                            HomeSectionHeader(
-                                title = "Built-in Samples (${state.samples.size})",
-                                subtitle = "Tap any document to visualize and inspect offline",
-                                modifier = Modifier.padding(top = if (state.recents.isNotEmpty()) 8.dp else 0.dp)
-                            )
-                        }
-                        items(state.samples, key = { "sample_${it.uriString}" }) { sample ->
-                            DocumentItemRow(
-                                displayName = sample.displayName,
-                                format = sample.format,
-                                sizeBytes = sample.sizeBytes,
-                                timestampMillis = 0L,
-                                isFavorite = sample.isFavorite,
-                                hasValidGrant = true,
-                                onClick = { onOpenUri(Uri.parse(sample.uriString)) },
-                                onToggleFavorite = { viewModel.toggleSampleFavorite(sample) },
-                                onShowInfo = {
-                                    infoTarget = HomeDocInfoPreview(
-                                        displayName = sample.displayName,
-                                        format = sample.format,
-                                        sizeBytes = sample.sizeBytes,
-                                        mimeType = sample.mimeType,
-                                        accessLabel = "Bundled offline sample (app-private read-only)"
-                                    )
-                                },
-                                onShare = {
-                                    shareOriginalDocument(context, sample.uriString, sample.mimeType, sample.displayName)
-                                },
-                                subtitleNote = sample.description,
-                                modifier = Modifier.testTag("sample_item_${sample.displayName}")
-                            )
-                        }
-                    }
                 }
             } else {
                 LazyVerticalGrid(
@@ -465,7 +429,7 @@ fun HomeScreen(
                         item(key = "grid_header_recents", span = { GridItemSpan(maxLineSpan) }) {
                             HomeSectionHeader(
                                 title = "Recent Documents (${state.recents.size})",
-                                subtitle = "Files opened from your device or sample library"
+                                subtitle = "Files opened from your device"
                             )
                         }
                         items(state.recents, key = { "grid_recent_${it.uriString}" }) { item ->
@@ -483,28 +447,6 @@ fun HomeScreen(
                                     }
                                 },
                                 onToggleFavorite = { viewModel.toggleFavorite(item) }
-                            )
-                        }
-                    }
-
-                    if (state.samples.isNotEmpty()) {
-                        item(key = "grid_header_samples", span = { GridItemSpan(maxLineSpan) }) {
-                            HomeSectionHeader(
-                                title = "Built-in Samples (${state.samples.size})",
-                                subtitle = "Tap any document to visualize and inspect offline",
-                                modifier = Modifier.padding(top = if (state.recents.isNotEmpty()) 6.dp else 0.dp)
-                            )
-                        }
-                        items(state.samples, key = { "grid_sample_${it.uriString}" }) { sample ->
-                            DocumentGridCard(
-                                displayName = sample.displayName,
-                                format = sample.format,
-                                sizeBytes = sample.sizeBytes,
-                                isFavorite = sample.isFavorite,
-                                hasValidGrant = true,
-                                onClick = { onOpenUri(Uri.parse(sample.uriString)) },
-                                onToggleFavorite = { viewModel.toggleSampleFavorite(sample) },
-                                modifier = Modifier.testTag("sample_grid_item_${sample.displayName}")
                             )
                         }
                     }

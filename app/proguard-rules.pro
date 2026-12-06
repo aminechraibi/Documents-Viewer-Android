@@ -18,6 +18,7 @@
 # Sora Editor & TM4E
 -keep class io.github.rosemoe.sora.** { *; }
 -keep class org.eclipse.tm4e.** { *; }
+-dontwarn kotlin.Cloneable$DefaultImpls
 
 # Readium Kotlin Toolkit
 -keep class org.readium.** { *; }

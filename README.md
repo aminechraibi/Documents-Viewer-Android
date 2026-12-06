@@ -38,7 +38,6 @@ Looking for a **lightweight, privacy-first Android document reader** without adw
 - **Real Offline Rendering Engines**: Renders modern Office packages (`DOCX`, `XLSX`, `PPTX`, `ODS`) inside a network-blocked, CSP-hardened local `WebViewAssetLoader` sandbox (`docx-preview`, SheetJS, `pptxtojson`), legacy OLE2/RTF/ODF documents via streaming Kotlin parsers, PDFs via Android `PdfRenderer`, EPUBs via Readium Kotlin Toolkit, and source code via Sora Editor + TextMate grammars.
 - **Presentation Speaker Notes Toggle**: Dedicated PowerPoint (`.pptx`, `.ppt`) and OpenDocument Presentation (`.odp`) speaker-notes panel (with bullet formatting, RTL Arabic/Hebrew support, copy, and adjustable text size) that keeps the slide canvas alive when toggled.
 - **Large-File Protection**: Automatically switches huge text and log files to a sparse-indexed streaming viewer to keep RAM usage low.
-- **Built-in Sample Library**: Includes 13 ready-to-open offline sample files (PDF, DOCX, XLSX, PPTX, ODP, EPUB, CSV, Markdown, HTML, JSON, XML, YAML, Kotlin) so you can inspect every format immediately.
 - **Android "Open With" & Share Integration**: Supports system file pickers (`OpenDocument` / `OpenDocumentTree` SAF), `ACTION_VIEW`, and `ACTION_SEND`, plus reading position restore, bookmarks, favorites, Light/Dark/System themes, and English / French / Arabic (RTL) localization.
 
 ---
@@ -75,7 +74,7 @@ Documents Viewer is designed to open untrusted files safely offline:
 
 - `core/model` — Domain models (`DocumentFormat`, `DocumentCategory`, `RendererCapabilities`, `ReadingPosition`, `UserPreferences`).
 - `core/security` — Hardened XML/ZIP guards, HTML sanitizer, and URI path validator.
-- `core/storage` — SAF `ContentResolver` helper, `BundledSampleRepository`, `TempCacheManager`, bounded `RenderMemoryCache`, and DataStore preferences.
+- `core/storage` — SAF `ContentResolver` helper, `TempCacheManager`, bounded `RenderMemoryCache`, and DataStore preferences.
 - `core/database` — Room database (`RecentDocumentEntity`, `FavoriteDocumentEntity`, `BookmarkEntity`, `AuthorizedFolderEntity`) storing only references and reading state.
 - `core/rendering` — `DocumentTypeDetector` (magic bytes, ZIP/OPC/ODF inspection, OLE2 stream probing) and modular `DocumentSession` contracts.
 - `renderers/*` — Independent renderers for PDF, Office/ODF, EPUB, Text/Code, Markup, and Structured Data/CSV.

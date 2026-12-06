@@ -243,16 +243,33 @@ class EndToEndFeatureAndStorageTest {
     }
 
     @Test
-    fun `BundledSampleRepository materializes all 13 samples and opens every one via RendererRegistry`() = runBlocking {
-        val samples = container.bundledSampleRepository.getOrMaterializeSamples()
-        assertEquals(13, samples.size)
+    fun `RendererRegistry opens all major document formats cleanly`() = runBlocking {
+        val fixtures = listOf(
+            "internet_samples/sample_md.md" to DocumentFormat.MARKDOWN,
+            "internet_samples/sample_pdf.pdf" to DocumentFormat.PDF,
+            "internet_samples/poi_SampleShow.pptx" to DocumentFormat.PPTX,
+            "internet_samples/tika_testODPMacro.odp" to DocumentFormat.ODP,
+            "internet_samples/sample_epub.epub" to DocumentFormat.EPUB,
+            "internet_samples/sample_csv.csv" to DocumentFormat.CSV,
+            "internet_samples/tika_resume.html" to DocumentFormat.HTML,
+            "internet_samples/sample_json.json" to DocumentFormat.JSON,
+            "internet_samples/sample_xml.xml" to DocumentFormat.XML,
+            "internet_samples/sample_yaml.yaml" to DocumentFormat.YAML,
+            "internet_samples/sample_poi.docx" to DocumentFormat.DOCX,
+            "internet_samples/sample_poi.xlsx" to DocumentFormat.XLSX
+        )
 
-        for (sample in samples) {
-            val uri = Uri.parse(sample.uriString)
+        for ((resourcePath, expectedFormat) in fixtures) {
+            val fileName = resourcePath.substringAfterLast('/')
+            val tempFile = tempFolder.newFile(fileName)
+            javaClass.classLoader!!.getResourceAsStream(resourcePath)!!.use { input ->
+                tempFile.outputStream().use { input.copyTo(it) }
+            }
+            val uri = Uri.fromFile(tempFile)
             val source = container.safHelper.resolveDocumentSource(uri, 0)
-            assertTrue("Expected readable DocumentSource for ${sample.displayName}", source != null)
+            assertTrue("Expected readable DocumentSource for $fileName", source != null)
             val detection = container.typeDetector.detect(app, uri, source!!.displayName, source.mimeType)
-            assertEquals("Format mismatch for ${sample.displayName}", sample.format, detection.format)
+            assertEquals("Format mismatch for $fileName", expectedFormat, detection.format)
             try {
                 val session = container.rendererRegistry.openDocument(
                     source = source,
@@ -262,7 +279,7 @@ class EndToEndFeatureAndStorageTest {
                 )
                 try {
                     assertFalse(
-                        "Unexpected UnsupportedDocumentSession for ${sample.displayName}",
+                        "Unexpected UnsupportedDocumentSession for $fileName",
                         session is com.example.core.rendering.UnsupportedDocumentSession
                     )
                 } finally {
@@ -273,7 +290,7 @@ class EndToEndFeatureAndStorageTest {
                 assertEquals(
                     "LinkageError only expected for native PdfRenderer on Robolectric JVM",
                     DocumentFormat.PDF,
-                    sample.format
+                    expectedFormat
                 )
             }
         }
