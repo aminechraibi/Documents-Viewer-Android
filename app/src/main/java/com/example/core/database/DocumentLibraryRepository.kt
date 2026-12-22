@@ -13,6 +13,14 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import androidx.room.withTransaction
+
+data class LibraryBackupData(
+    val recents: List<RecentDocumentEntity>,
+    val favorites: List<FavoriteDocumentEntity>,
+    val bookmarks: List<BookmarkEntity>,
+    val folders: List<AuthorizedFolderEntity>
+)
 
 class DocumentLibraryRepository(
     private val database: AppDatabase,
@@ -243,5 +251,41 @@ class DocumentLibraryRepository(
 
     suspend fun clearBookmarks() {
         bookmarkDao.clearAll()
+    }
+
+    suspend fun clearAllLocalData() {
+        database.withTransaction {
+            recentDao.clearAll()
+            favoriteDao.clearAll()
+            bookmarkDao.clearAll()
+            folderDao.clearAll()
+        }
+    }
+
+    suspend fun exportAllEntities(): LibraryBackupData {
+        return LibraryBackupData(
+            recents = recentDao.getAll(),
+            favorites = favoriteDao.getAll(),
+            bookmarks = bookmarkDao.getAll(),
+            folders = folderDao.getAll()
+        )
+    }
+
+    suspend fun restoreEntities(
+        recents: List<RecentDocumentEntity>,
+        favorites: List<FavoriteDocumentEntity>,
+        bookmarks: List<BookmarkEntity>,
+        folders: List<AuthorizedFolderEntity>
+    ) {
+        database.withTransaction {
+            recentDao.clearAll()
+            favoriteDao.clearAll()
+            bookmarkDao.clearAll()
+            folderDao.clearAll()
+            recents.forEach { recentDao.upsert(it) }
+            favorites.forEach { favoriteDao.upsert(it) }
+            bookmarks.forEach { bookmarkDao.insert(it.copy(id = 0)) }
+            folders.forEach { folderDao.upsert(it) }
+        }
     }
 }

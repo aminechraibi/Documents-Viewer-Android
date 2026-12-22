@@ -2,6 +2,8 @@ package com.example.features.settings
 
 import android.content.Context
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +23,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -29,6 +32,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Storage
@@ -72,8 +76,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.BuildConfig
 import com.example.R
+import com.example.core.logging.DiagnosticLogger
 import com.example.core.model.AppLanguage
 import com.example.core.model.OrientationPreference
 import com.example.core.model.SortOrder
@@ -108,10 +112,30 @@ fun SettingsScreen(
     var showFormatsDialog by remember { mutableStateOf(false) }
     var showRenderersDialog by remember { mutableStateOf(false) }
     var showLicensesDialog by remember { mutableStateOf(false) }
+    var showDiagnosticsDialog by remember { mutableStateOf(false) }
     var confirmAction by remember { mutableStateOf<String?>(null) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) viewModel.exportBackupToUri(uri)
+    }
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importBackupFromUri(uri)
+    }
+    val exportDiagnosticsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) viewModel.exportDiagnosticsToUri(uri)
+    }
 
     LaunchedEffect(selectedTab) {
         listState.scrollToItem(0)
+        if (selectedTab == SettingsTab.ENGINE) {
+            viewModel.refreshDiagnostics()
+        }
     }
 
     LaunchedEffect(state.snackbarMessage) {
@@ -437,10 +461,73 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            // 8. Diagnostics
+            item {
+                val diagUsage = "${formatReadableFileSize(context, state.diagnosticsSizeBytes)} / ${formatReadableFileSize(context, DiagnosticLogger.MAX_LOG_BYTES)}"
+                SettingsSectionCard(title = "Diagnostics", icon = Icons.Filled.BugReport) {
+                    ActionSettingRow(
+                        title = "Persistent error logs",
+                        subtitle = "$diagUsage • ${state.diagnosticsEntries.size} unique entries (deduplicated)",
+                        actionLabel = "View",
+                        onClick = {
+                            viewModel.refreshDiagnostics()
+                            showDiagnosticsDialog = true
+                        }
+                    )
+                    HorizontalDivider()
+                    ActionSettingRow(
+                        title = "Copy report for debugging",
+                        subtitle = "Structured app, device, and error summary",
+                        actionLabel = "Copy",
+                        onClick = { viewModel.copyDiagnostics(context) }
+                    )
+                    HorizontalDivider()
+                    ActionSettingRow(
+                        title = "Export or save logs",
+                        subtitle = "Save AI-readable diagnostics via file picker",
+                        actionLabel = "Export",
+                        onClick = { exportDiagnosticsLauncher.launch("documents-viewer-diagnostics.txt") }
+                    )
+                    HorizontalDivider()
+                    ActionSettingRow(
+                        title = "Share logs",
+                        subtitle = "Send sanitized diagnostics via Android Share Sheet",
+                        actionLabel = "Share",
+                        onClick = { viewModel.shareDiagnostics(context) }
+                    )
+                    HorizontalDivider()
+                    ActionSettingRow(
+                        title = "Clear diagnostics logs",
+                        subtitle = "Deletes stored warnings, errors, and crash entries",
+                        actionLabel = "Clear",
+                        onClick = { confirmAction = "diagnostics" }
+                    )
+                }
+            }
             }
 
             if (selectedTab == SettingsTab.ABOUT) {
-            // 8. Privacy
+            // 9. Backup & Local Data
+            item {
+                SettingsSectionCard(title = "Backup & Restore", icon = Icons.Filled.Save) {
+                    ActionSettingRow(
+                        title = "Export settings & library backup",
+                        subtitle = "Saves preferences, favorites, bookmarks & recents as JSON (no credentials)",
+                        actionLabel = "Export",
+                        onClick = { exportBackupLauncher.launch("documents-viewer-backup.json") }
+                    )
+                    HorizontalDivider()
+                    ActionSettingRow(
+                        title = "Restore from JSON backup",
+                        subtitle = "Validates schema and URIs via Storage Access Framework",
+                        actionLabel = "Import",
+                        onClick = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }
+                    )
+                }
+            }
+
+            // 10. Privacy
             item {
                 SettingsSectionCard(title = "Privacy", icon = Icons.Filled.Security) {
                     Text(
@@ -463,15 +550,24 @@ fun SettingsScreen(
                         actionLabel = "Clear",
                         onClick = { confirmAction = "bookmarks" }
                     )
+                    HorizontalDivider()
+                    ActionSettingRow(
+                        title = "Clear all local data",
+                        subtitle = "Removes history, favorites, bookmarks, folders & caches",
+                        actionLabel = "Clear All",
+                        onClick = { confirmAction = "all_data" }
+                    )
                 }
             }
 
-            // 9. About & Support (Mandatory Ko-fi Support section)
+            // 11. About & Support
             item {
+                val versionInfo = state.appVersionInfo
                 SettingsSectionCard(title = "About", icon = Icons.Filled.Info) {
                     Text(
-                        text = "${stringResource(R.string.app_name)} v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
-                        style = MaterialTheme.typography.titleSmall
+                        text = "${versionInfo.appName} v${versionInfo.versionName} (build ${versionInfo.versionCode})",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.testTag("about_version_text")
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
@@ -497,7 +593,7 @@ fun SettingsScreen(
                     HorizontalDivider()
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "☕ Support",
+                        text = "Support",
                         style = MaterialTheme.typography.titleMedium
                     )
                     Spacer(modifier = Modifier.height(4.dp))
@@ -519,12 +615,12 @@ fun SettingsScreen(
                             .minimumInteractiveComponentSize()
                             .testTag("support_kofi_button")
                             .semantics {
-                                contentDescription = "Buy Me a Coffee at ko-fi.com"
+                                contentDescription = "Buy Me a Coffee"
                             }
                     ) {
                         Icon(Icons.Filled.Coffee, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Buy Me a Coffee at ko-fi.com")
+                        Text("Buy Me a Coffee")
                         Spacer(modifier = Modifier.width(6.dp))
                         Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                     }
@@ -549,20 +645,48 @@ fun SettingsScreen(
     if (showLicensesDialog) {
         OpenSourceNoticesDialog(onDismiss = { showLicensesDialog = false })
     }
-    if (confirmAction == "history") {
-        ConfirmationDialog(
+    if (showDiagnosticsDialog) {
+        val diagUsage = "${formatReadableFileSize(context, state.diagnosticsSizeBytes)} / ${formatReadableFileSize(context, DiagnosticLogger.MAX_LOG_BYTES)}"
+        DiagnosticsDialog(
+            entries = state.diagnosticsEntries,
+            usageLabel = diagUsage,
+            onCopy = { viewModel.copyDiagnostics(context) },
+            onExport = { exportDiagnosticsLauncher.launch("documents-viewer-diagnostics.txt") },
+            onShare = { viewModel.shareDiagnostics(context) },
+            onClear = {
+                showDiagnosticsDialog = false
+                confirmAction = "diagnostics"
+            },
+            onDismiss = { showDiagnosticsDialog = false }
+        )
+    }
+    when (confirmAction) {
+        "history" -> ConfirmationDialog(
             title = "Clear recent history?",
             message = "This removes recent file references and saved reading positions. Your original files will never be touched.",
             confirmLabel = "Clear",
             onConfirm = viewModel::clearHistory,
             onDismiss = { confirmAction = null }
         )
-    } else if (confirmAction == "bookmarks") {
-        ConfirmationDialog(
+        "bookmarks" -> ConfirmationDialog(
             title = "Clear all bookmarks?",
             message = "This removes all saved bookmarks across documents.",
             confirmLabel = "Clear",
             onConfirm = viewModel::clearBookmarks,
+            onDismiss = { confirmAction = null }
+        )
+        "diagnostics" -> ConfirmationDialog(
+            title = "Clear diagnostics logs?",
+            message = "This deletes all locally saved warnings, errors, and crash entries.",
+            confirmLabel = "Clear",
+            onConfirm = viewModel::clearDiagnostics,
+            onDismiss = { confirmAction = null }
+        )
+        "all_data" -> ConfirmationDialog(
+            title = "Clear all local data?",
+            message = "This removes recent history, favorites, bookmarks, authorized folder links, and temporary caches. Your original documents stay untouched.",
+            confirmLabel = "Clear All",
+            onConfirm = viewModel::clearAllLocalData,
             onDismiss = { confirmAction = null }
         )
     }

@@ -15,4 +15,16 @@
 .cxx
 local.properties
 .env
+.env.*
+!.env.example
+keystore.properties
+signing.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.apk
+*.aab
+.gradle/
+**/build/
 debug.keystore

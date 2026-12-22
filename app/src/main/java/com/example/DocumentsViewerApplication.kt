@@ -3,8 +3,10 @@ package com.example
 import android.app.Application
 import com.example.core.database.AppDatabase
 import com.example.core.database.DocumentLibraryRepository
+import com.example.core.logging.DiagnosticLogger
 import com.example.core.rendering.DocumentTypeDetector
 import com.example.core.rendering.RendererRegistry
+import com.example.core.storage.BackupManager
 import com.example.core.storage.RenderMemoryCache
 import com.example.core.storage.SafDocumentHelper
 import com.example.core.storage.TempCacheManager
@@ -29,6 +31,10 @@ class AppContainer(application: Application) {
     val database: AppDatabase by lazy { AppDatabase.getInstance(application) }
     val libraryRepository: DocumentLibraryRepository by lazy {
         DocumentLibraryRepository(database, safHelper)
+    }
+    val diagnosticLogger: DiagnosticLogger by lazy { DiagnosticLogger(application) }
+    val backupManager: BackupManager by lazy {
+        BackupManager(application, preferencesRepository, libraryRepository)
     }
 
     val rendererRegistry: RendererRegistry by lazy {
@@ -55,6 +61,7 @@ class DocumentsViewerApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        container.diagnosticLogger.installUncaughtExceptionHandler()
         registerComponentCallbacks(container.renderMemoryCache)
     }
 }

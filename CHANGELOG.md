@@ -1,0 +1,28 @@
+# Changelog
+
+All notable changes to **Documents Viewer** will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.1.0] - 2026-12-22
+
+### Added
+- **Local Diagnostics Logging**: Persistent `WARN`/`ERROR`/`CRASH` JSONL logger capped strictly at 500 KB with oldest-entry eviction, deduplication counters with first/last timestamps, automatic secret/PII redaction, uncaught exception capture, and an AI-readable report viewer in **Settings → Engine → Diagnostics** (view, copy, export via SAF, share via `FileProvider`, clear with confirmation).
+- **Backup & Restore**: Offline JSON backup and restore via Storage Access Framework in **Settings → About → Backup & Restore** covering preferences, recents, favorites, bookmarks, and authorized folders with schema, app ID, size (5 MiB), and URI scheme validation (credentials and document contents excluded).
+- **Clear All Local Data**: One-tap destructive action with confirmation dialog to wipe history, favorites, bookmarks, folder references, and caches.
+- **Automated CI & Version-Based Releases**: Hardened `.github/workflows/release.yml` with commit-SHA-pinned `node24` actions, separate `ci` and `release` jobs, concurrency controls, retry logic, automatic version-based tag gating, keystore/APK fingerprint matching, metadata/debuggable/network-permission verification, heuristic credential scanning, `SHA-256` checksum verification, `CHANGELOG.md` release notes, and asset upload verification.
+- **Unit Test Coverage**: Added `DiagnosticsAndBackupTest` covering deduplication, 500 KB eviction, secret redaction, AI report generation, backup round-trips, and malformed/disallowed backup rejection.
+
+### Changed
+- **Real Version Metadata**: **Settings → About** now reads the app name, `versionName`, and `versionCode` directly from `PackageManager` instead of `BuildConfig`.
+- **Startup Theme & System Bars**: Switched window startup theme to a light `#F8FAFC` background with dark system bar icons (`windowLightStatusBar` and API 27+ `windowLightNavigationBar`) and synchronized Compose system bar icon contrast via `WindowCompat.getInsetsController`.
+- **Support Copy**: Standardized the **Settings → About → Support** heading (`Support`) and button label (`Buy Me a Coffee`).
+- **Repository Hygiene**: Hardened `.gitignore` against `.env.*`, signing properties, keystores, and APK/AAB build outputs.
+
+## [1.0.0] - 2026-12-04
+
+### Added
+- Initial offline Android document viewer (`minSdk 26`, `targetSdk 36`) supporting PDF, DOCX, DOC, RTF, XLSX, XLS, ODS, PPTX, PPT, ODP, EPUB, CSV/TSV, Markdown, HTML/CSS, JSON/JSONL, XML, YAML, TOML, and source code with zero `INTERNET` permission.
+- Sandboxed local `WebViewAssetLoader` Office rendering (`docx-preview`, SheetJS, `pptxtojson`) with strict CSP, DTD/XXE-disabled XML parsing, ZIP-bomb/path-traversal guards, and PowerPoint/ODP speaker notes toggle with RTL support.
+- R8 minification, resource shrinking, adaptive/monochrome launcher icons, Material 3 UI, and categorized Settings.

@@ -11,6 +11,9 @@ interface RecentDocumentDao {
     @Query("SELECT * FROM recent_documents ORDER BY lastOpenedMillis DESC")
     fun observeAll(): Flow<List<RecentDocumentEntity>>
 
+    @Query("SELECT * FROM recent_documents ORDER BY lastOpenedMillis DESC")
+    suspend fun getAll(): List<RecentDocumentEntity>
+
     @Query("SELECT * FROM recent_documents WHERE uriString = :uriString LIMIT 1")
     suspend fun getByUri(uriString: String): RecentDocumentEntity?
 
@@ -55,6 +58,9 @@ interface FavoriteDocumentDao {
     @Query("SELECT * FROM favorite_documents ORDER BY addedMillis DESC")
     fun observeAll(): Flow<List<FavoriteDocumentEntity>>
 
+    @Query("SELECT * FROM favorite_documents ORDER BY addedMillis DESC")
+    suspend fun getAll(): List<FavoriteDocumentEntity>
+
     @Query("SELECT EXISTS(SELECT 1 FROM favorite_documents WHERE uriString = :uriString)")
     fun observeIsFavorite(uriString: String): Flow<Boolean>
 
@@ -76,6 +82,9 @@ interface BookmarkDao {
     @Query("SELECT * FROM bookmarks WHERE uriString = :uriString ORDER BY createdMillis DESC")
     fun observeForDocument(uriString: String): Flow<List<BookmarkEntity>>
 
+    @Query("SELECT * FROM bookmarks ORDER BY createdMillis DESC")
+    suspend fun getAll(): List<BookmarkEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: BookmarkEntity): Long
 
@@ -90,6 +99,9 @@ interface BookmarkDao {
 interface AuthorizedFolderDao {
     @Query("SELECT * FROM authorized_folders ORDER BY addedMillis DESC")
     fun observeAll(): Flow<List<AuthorizedFolderEntity>>
+
+    @Query("SELECT * FROM authorized_folders ORDER BY addedMillis DESC")
+    suspend fun getAll(): List<AuthorizedFolderEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: AuthorizedFolderEntity)

@@ -123,11 +123,17 @@ class MainActivityAndNavigationUiTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("about_version_text"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("about_version_text").assertIsDisplayed()
+        composeRule.onNodeWithText("Documents Viewer v1.1.0 (build 2)").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("settings_list")
             .performScrollToNode(hasTestTag("support_kofi_button"))
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Found this useful? A coffee goes a long way ☕").assertIsDisplayed()
         composeRule.onNodeWithTag("support_kofi_button").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Buy Me a Coffee at ko-fi.com").performClick()
+        composeRule.onNodeWithContentDescription("Buy Me a Coffee").performClick()
         composeRule.waitForIdle()
 
         val app = ApplicationProvider.getApplicationContext<Application>()

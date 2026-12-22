@@ -99,6 +99,11 @@ class DocumentOpenActivity : FragmentActivity() {
         incomingUriString = if (UriSecurityValidator.isSupportedUri(extractedUri)) {
             extractedUri.toString()
         } else {
+            val app = application as? DocumentsViewerApplication
+            app?.container?.diagnosticLogger?.logWarn(
+                "DocumentOpenActivity",
+                "Rejected unsupported URI scheme: ${extractedUri?.scheme ?: "null"}"
+            )
             null
         }
         incomingFlags = intent.flags

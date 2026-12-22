@@ -117,7 +117,7 @@ class OfficeDocumentRenderer(
 
                 DocumentFormat.XLS -> {
                     tempFile = tempCacheManager.copyUriToPrivateTempFile(uri, "xls", source.sizeBytes)
-                    val prefix = tempFile.inputStream().use { it.readNBytes(512) }
+                    val prefix = tempFile.inputStream().use { readUpToBytes(it, 512) }
                     if (prefix.size >= 8 && isOleHeader(prefix)) {
                         val fullBytes = tempFile.readBytes()
                         val cfb = CompoundFileReader.open(fullBytes)
@@ -293,7 +293,7 @@ class OfficeDocumentRenderer(
     }
 
     private fun verifyNotOleEncryptedPackage(file: File, label: String) {
-        val header = file.inputStream().use { it.readNBytes(16) }
+        val header = file.inputStream().use { readUpToBytes(it, 16) }
         if (isOleHeader(header)) {
             throw IOException("Password-protected or encrypted $label files are not supported.")
         }
@@ -312,12 +312,25 @@ class OfficeDocumentRenderer(
         val stream = context.contentResolver.openInputStream(uri)
             ?: throw IOException("Unable to open document stream.")
         return stream.use { input ->
-            val chunk = input.readNBytes(maxBytes + 1)
+            val chunk = readUpToBytes(input, maxBytes + 1)
             if (chunk.size > maxBytes) {
                 throw IOException("Document exceeds ${maxBytes / (1024 * 1024)} MiB offline parser limit.")
             }
             chunk
         }
+    }
+
+    private fun readUpToBytes(input: java.io.InputStream, maxBytes: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream(minOf(maxBytes, 8192))
+        val buffer = ByteArray(8192)
+        var remaining = maxBytes
+        while (remaining > 0) {
+            val read = input.read(buffer, 0, minOf(buffer.size, remaining))
+            if (read <= 0) break
+            out.write(buffer, 0, read)
+            remaining -= read
+        }
+        return out.toByteArray()
     }
 }
 

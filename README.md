@@ -39,6 +39,7 @@ Looking for a **lightweight, privacy-first Android document reader** without adw
 - **Presentation Speaker Notes Toggle**: Dedicated PowerPoint (`.pptx`, `.ppt`) and OpenDocument Presentation (`.odp`) speaker-notes panel (with bullet formatting, RTL Arabic/Hebrew support, copy, and adjustable text size) that keeps the slide canvas alive when toggled.
 - **Large-File Protection**: Automatically switches huge text and log files to a sparse-indexed streaming viewer to keep RAM usage low.
 - **Android "Open With" & Share Integration**: Supports system file pickers (`OpenDocument` / `OpenDocumentTree` SAF), `ACTION_VIEW`, and `ACTION_SEND`, plus reading position restore, bookmarks, favorites, Light/Dark/System themes, and English / French / Arabic (RTL) localization.
+- **Local Diagnostics & Backup**: Built-in `WARN`/`ERROR`/`CRASH` diagnostic log viewer (500 KB cap, automatic secret/PII redaction, copy/export/share AI-ready report) in **Settings → Engine → Diagnostics**, plus offline JSON **Backup & Restore** (SAF) and **Clear all local data** in **Settings → About**.
 
 ---
 
@@ -112,9 +113,14 @@ python3 scripts/generate_test_documents.py --out ./test_samples
 
 ## GitHub Actions CI & Signed APK Releases
 
-The included workflow (`.github/workflows/release.yml`) automatically runs unit tests on every push and pull request, and builds, signs, verifies (`apksigner`), hashes (`SHA-256`), and publishes a GitHub Release APK on pushes to `main` or `master`.
+The included workflow (`.github/workflows/release.yml`) uses commit-SHA-pinned `node24` actions with two jobs:
 
-Add these repository secrets in **Settings → Secrets and variables → Actions**:
+- **`ci` (`contents: read`)**: Runs on every push, pull request, and manual dispatch to build debug, run unit tests, and run Android Lint without exposing signing secrets.
+- **`release` (`contents: write`)**: Runs automatically on pushes to `main`/`master` (or manual dispatch) only when `versionName` in `app/build.gradle.kts` is newer than existing `v*` tags. It signs with your keystore, verifies the APK certificate fingerprint (`apksigner`), checks metadata/debuggable/no-`INTERNET` (`aapt2`), runs a heuristic credential scan, generates a `.sha256` checksum, creates the Git tag, publishes the GitHub Release from `CHANGELOG.md`, and verifies uploaded assets.
+
+> **Important**: **Do not create manual Git tags** (`v*`). Bump `versionCode` and `versionName` in `app/build.gradle.kts` (and update `CHANGELOG.md`), then push to `main`/`master` — the workflow automatically skips unchanged versions and fails on downgrades.
+
+Add these exact repository secrets in **Settings → Secrets and variables → Actions**:
 
 | Secret Name | Description |
 |---|---|
@@ -123,7 +129,23 @@ Add these repository secrets in **Settings → Secrets and variables → Actions
 | `ANDROID_KEY_ALIAS` | Signing key alias |
 | `ANDROID_KEY_PASSWORD` | Signing key password |
 
-Before pushing a new release commit to `main`/`master`, increment `versionCode` and `versionName` in `app/build.gradle.kts` so the automated `v<versionName>` Git tag is unique.
+### Installing & Verifying Downloaded Release APKs
+
+Requires **Android 8.0 (API 26)** or newer. Before installing a downloaded APK (`documents-viewer-v<version>-release.apk`), verify its SHA-256 checksum against the attached `.sha256` file:
+
+```bash
+# Linux
+sha256sum -c documents-viewer-v1.1.0-release.apk.sha256
+
+# macOS
+shasum -a 256 -c documents-viewer-v1.1.0-release.apk.sha256
+```
+
+```powershell
+# Windows (PowerShell)
+Get-FileHash .\documents-viewer-v1.1.0-release.apk -Algorithm SHA256
+Get-Content .\documents-viewer-v1.1.0-release.apk.sha256
+```
 
 ---
 
@@ -137,7 +159,7 @@ Before pushing a new release commit to `main`/`master`, increment `versionCode` 
 
 See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for open-source attributions and license details.
 
-## ☕ Support
+## Support
 
 Found this useful? A coffee goes a long way ☕
 
