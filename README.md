@@ -135,7 +135,7 @@ Requires **Android 8.0 (API 26)** or newer. Before installing a downloaded APK (
 
 ```bash
 # Linux
-sha256sum -c documents-viewer-v1.1.0-release.apk.sha256
+sha256sum -c documents-viewer-v1.2.0-release.apk.sha256
 
 # macOS
 shasum -a 256 -c documents-viewer-v1.1.0-release.apk.sha256

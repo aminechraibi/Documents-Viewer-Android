@@ -62,11 +62,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -97,6 +100,15 @@ import java.io.File
 import java.io.FileInputStream
 import java.util.UUID
 
+private data class OfficeStageArgs(
+    val slideIndex: Int,
+    val zoomScale: Float,
+    val zoomCommandSeq: Int,
+    val zoomCommandMode: String,
+    val searchQuery: String,
+    val darkTheme: Boolean
+)
+
 @Composable
 fun OfficeViewerContent(
     session: OfficeDocumentSession,
@@ -111,26 +123,188 @@ fun OfficeViewerContent(
     onMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
     fontScaleMultiplier: Float = 1f,
+    zoomFactor: Float = 1f,
+    onZoomChanged: (Float) -> Unit = {},
     searchQuery: String = "",
     themeMode: ThemeMode = ThemeMode.SYSTEM
 ) {
     val isPresentation = session.format in setOf(DocumentFormat.PPTX, DocumentFormat.ODP, DocumentFormat.PPT)
+    val isSpreadsheet = session.format in setOf(DocumentFormat.XLSX, DocumentFormat.XLS, DocumentFormat.ODS)
+    val limits = when {
+        isPresentation -> ZoomLimits.OFFICE_SLIDES
+        isSpreadsheet -> ZoomLimits.OFFICE_SHEET
+        else -> ZoomLimits.OFFICE_DOC
+    }
+
     var showJumpDialog by remember { mutableStateOf(false) }
-    var splitRatio by remember { mutableFloatStateOf(0.56f) }
+    var splitRatio by rememberSaveable { mutableFloatStateOf(0.56f) }
+    var zoomScale by rememberSaveable { mutableFloatStateOf(ZoomMath.clampScale(zoomFactor, limits)) }
+    var zoomModeName by rememberSaveable {
+        mutableStateOf(if (isPresentation) ZoomMode.FIT_PAGE.name else ZoomMode.FIT_WIDTH.name)
+    }
+    var zoomCommandSeq by remember { mutableIntStateOf(0) }
+    var zoomCommandMode by remember { mutableStateOf("") }
+
+    val zoomMode = runCatching { ZoomMode.valueOf(zoomModeName) }.getOrDefault(
+        if (isPresentation) ZoomMode.FIT_PAGE else ZoomMode.FIT_WIDTH
+    )
+
     val darkTheme = when (themeMode) {
         ThemeMode.DARK -> true
         ThemeMode.LIGHT -> false
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
 
+    fun applyZoomScale(next: Float) {
+        val clamped = ZoomMath.clampScale(next, limits)
+        zoomScale = clamped
+        zoomModeName = ZoomMode.CUSTOM.name
+        onZoomChanged(clamped)
+    }
+
+    fun applyZoomMode(mode: ZoomMode, jsMode: String) {
+        zoomScale = 1f
+        zoomModeName = mode.name
+        zoomCommandMode = jsMode
+        zoomCommandSeq++
+        onZoomChanged(1f)
+    }
+
+    val stageArgs = OfficeStageArgs(
+        slideIndex = currentSlideIndex,
+        zoomScale = zoomScale,
+        zoomCommandSeq = zoomCommandSeq,
+        zoomCommandMode = zoomCommandMode,
+        searchQuery = searchQuery,
+        darkTheme = darkTheme
+    )
+
     Column(modifier = modifier.fillMaxSize()) {
-        if (isPresentation) {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 1.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        // Sub-toolbar strictly OUTSIDE the zoomable WebView stage
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 1.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val availableWidth = maxWidth
+                val isCompactPresentation = isPresentation && availableWidth < 680.dp
+                val slideNavCluster: @Composable () -> Unit = {
+                    if (isPresentation && session.slideCount > 0) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { if (currentSlideIndex > 0) onSlideChanged(currentSlideIndex - 1) },
+                                enabled = currentSlideIndex > 0,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("slide_prev_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.NavigateBefore, contentDescription = "Previous slide")
+                            }
+                            Surface(
+                                onClick = { showJumpDialog = true },
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.testTag("slide_indicator")
+                            ) {
+                                Text(
+                                    text = "Slide ${currentSlideIndex + 1} / ${session.slideCount}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { if (currentSlideIndex < session.slideCount - 1) onSlideChanged(currentSlideIndex + 1) },
+                                enabled = currentSlideIndex < session.slideCount - 1,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("slide_next_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.NavigateNext, contentDescription = "Next slide")
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = session.format.displayName,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(end = 12.dp)
+                        )
+                    }
+                }
+                val zoomCluster: @Composable () -> Unit = {
+                    ZoomControlsBar(
+                        scale = zoomScale,
+                        limits = limits,
+                        activeMode = zoomMode,
+                        onZoomOut = { applyZoomScale(zoomScale - limits.step) },
+                        onZoomIn = { applyZoomScale(zoomScale + limits.step) },
+                        onReset = {
+                            applyZoomMode(
+                                mode = if (isPresentation) ZoomMode.FIT_PAGE else ZoomMode.FIT_WIDTH,
+                                jsMode = "reset"
+                            )
+                        },
+                        onFitWidth = { applyZoomMode(ZoomMode.FIT_WIDTH, "fit-width") },
+                        onFitPage = if (!isSpreadsheet) {
+                            { applyZoomMode(ZoomMode.FIT_PAGE, "fit-page") }
+                        } else null
+                    )
+                }
+                val notesToggleButton: @Composable () -> Unit = {
+                    OutlinedButton(
+                        onClick = onToggleSpeakerNotes,
+                        shape = MaterialTheme.shapes.small,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("speaker_notes_toolbar_toggle")
+                    ) {
+                        Icon(
+                            imageVector = if (speakerNotesEnabled) Icons.Filled.SpeakerNotesOff else Icons.AutoMirrored.Filled.SpeakerNotes,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (speakerNotesEnabled) "Hide speaker notes" else "Show speaker notes",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+
+                if (isCompactPresentation) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .widthIn(min = availableWidth - 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            slideNavCluster()
+                            notesToggleButton()
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            zoomCluster()
+                        }
+                    }
+                } else {
                     Row(
                         modifier = Modifier
                             .horizontalScroll(rememberScrollState())
@@ -139,83 +313,39 @@ fun OfficeViewerContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        if (session.slideCount > 0) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = { if (currentSlideIndex > 0) onSlideChanged(currentSlideIndex - 1) },
-                                    enabled = currentSlideIndex > 0,
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("slide_prev_button")
-                                ) {
-                                    Icon(Icons.AutoMirrored.Filled.NavigateBefore, contentDescription = "Previous slide")
-                                }
-                                Surface(
-                                    onClick = { showJumpDialog = true },
-                                    shape = MaterialTheme.shapes.small,
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.testTag("slide_indicator")
-                                ) {
-                                    Text(
-                                        text = "Slide ${currentSlideIndex + 1} / ${session.slideCount}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { if (currentSlideIndex < session.slideCount - 1) onSlideChanged(currentSlideIndex + 1) },
-                                    enabled = currentSlideIndex < session.slideCount - 1,
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("slide_next_button")
-                                ) {
-                                    Icon(Icons.AutoMirrored.Filled.NavigateNext, contentDescription = "Next slide")
-                                }
-                            }
-                        } else {
-                            Text(
-                                text = session.format.displayName,
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                        }
-
-                        OutlinedButton(
-                            onClick = onToggleSpeakerNotes,
-                            shape = MaterialTheme.shapes.small,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("speaker_notes_toolbar_toggle")
+                        slideNavCluster()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = if (speakerNotesEnabled) Icons.Filled.SpeakerNotesOff else Icons.AutoMirrored.Filled.SpeakerNotes,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (speakerNotesEnabled) "Hide speaker notes" else "Show speaker notes",
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            zoomCluster()
+                            if (isPresentation) {
+                                notesToggleButton()
+                            }
                         }
                     }
                 }
             }
         }
 
-        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clipToBounds()
+        ) {
             val isWideLandscape = maxWidth > maxHeight && maxWidth >= 600.dp
-            val movableOfficeStage = remember(session) {
-                movableContentOf<Int, Float, String, Boolean> { slideIdx, zoom, query, dark ->
+            val movableOfficeStage = remember(session, fontScaleMultiplier) {
+                movableContentOf<OfficeStageArgs> { args ->
                     OfficeCanvasStage(
                         session = session,
-                        currentSlideIndex = slideIdx,
-                        zoomScale = zoom,
-                        searchQuery = query,
-                        darkTheme = dark,
+                        currentSlideIndex = args.slideIndex,
+                        zoomScale = args.zoomScale,
+                        zoomCommandSeq = args.zoomCommandSeq,
+                        zoomCommandMode = args.zoomCommandMode,
+                        fontScaleMultiplier = fontScaleMultiplier,
+                        searchQuery = args.searchQuery,
+                        darkTheme = args.darkTheme,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -228,8 +358,9 @@ fun OfficeViewerContent(
                             modifier = Modifier
                                 .weight(splitRatio)
                                 .fillMaxHeight()
+                                .clipToBounds()
                         ) {
-                            movableOfficeStage(currentSlideIndex, fontScaleMultiplier, searchQuery, darkTheme)
+                            movableOfficeStage(stageArgs)
                         }
                         Box(
                             modifier = Modifier
@@ -264,8 +395,9 @@ fun OfficeViewerContent(
                             modifier = Modifier
                                 .weight(splitRatio)
                                 .fillMaxWidth()
+                                .clipToBounds()
                         ) {
-                            movableOfficeStage(currentSlideIndex, fontScaleMultiplier, searchQuery, darkTheme)
+                            movableOfficeStage(stageArgs)
                         }
                         Box(
                             modifier = Modifier
@@ -297,7 +429,7 @@ fun OfficeViewerContent(
                 }
             } else {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    movableOfficeStage(currentSlideIndex, fontScaleMultiplier, searchQuery, darkTheme)
+                    movableOfficeStage(stageArgs)
                 }
             }
         }
@@ -338,6 +470,9 @@ private fun OfficeCanvasStage(
     session: OfficeDocumentSession,
     currentSlideIndex: Int,
     zoomScale: Float,
+    zoomCommandSeq: Int,
+    zoomCommandMode: String,
+    fontScaleMultiplier: Float,
     searchQuery: String,
     darkTheme: Boolean,
     modifier: Modifier = Modifier
@@ -403,11 +538,14 @@ private fun OfficeCanvasStage(
                             payload = payload,
                             currentSlideIndex = currentSlideIndex,
                             zoomScale = zoomScale,
+                            zoomCommandSeq = zoomCommandSeq,
+                            zoomCommandMode = zoomCommandMode,
                             searchQuery = searchQuery,
                             darkTheme = darkTheme,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
+                                .clipToBounds()
                                 .testTag("office_webview_stage")
                         )
                     }
@@ -415,11 +553,12 @@ private fun OfficeCanvasStage(
                     is OfficeRenderPayload.HtmlDocument -> {
                         OfflineStaticHtmlWebView(
                             sanitizedHtml = payload.sanitizedHtml,
-                            zoomScale = zoomScale,
+                            zoomScale = zoomScale * fontScaleMultiplier,
                             searchQuery = searchQuery,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
+                                .clipToBounds()
                                 .testTag("office_html_stage")
                         )
                     }
@@ -429,11 +568,12 @@ private fun OfficeCanvasStage(
                             ?: "<html><body><p>No slides available.</p></body></html>"
                         OfflineStaticHtmlWebView(
                             sanitizedHtml = slideHtml,
-                            zoomScale = zoomScale,
+                            zoomScale = zoomScale * fontScaleMultiplier,
                             searchQuery = searchQuery,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
+                                .clipToBounds()
                                 .testTag("office_html_slides_stage")
                         )
                     }
@@ -589,6 +729,8 @@ private fun SandboxedOfficePackageWebView(
     payload: OfficeRenderPayload.WebPackageDoc,
     currentSlideIndex: Int,
     zoomScale: Float,
+    zoomCommandSeq: Int,
+    zoomCommandMode: String,
     searchQuery: String,
     darkTheme: Boolean,
     modifier: Modifier = Modifier
@@ -612,176 +754,181 @@ private fun SandboxedOfficePackageWebView(
             "?token=$sessionToken&theme=${if (darkTheme) "dark" else "light"}&slide=$currentSlideIndex&scale=$zoomScale"
     }
 
-    var lastSlideIndex by remember(payload) { mutableStateOf(currentSlideIndex) }
+    var lastSlideIndex by remember(payload) { mutableIntStateOf(currentSlideIndex) }
     var lastTheme by remember(payload) { mutableStateOf(darkTheme) }
     var lastZoom by remember(payload) { mutableFloatStateOf(zoomScale) }
+    var lastZoomCommandSeq by remember(payload) { mutableIntStateOf(zoomCommandSeq) }
     var lastSearch by remember(payload) { mutableStateOf(searchQuery) }
     var loadedOnce by remember(payload) { mutableStateOf(false) }
 
     androidx.compose.runtime.key(sessionToken) {
-    Box(modifier = modifier) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    settings.apply {
-                        javaScriptEnabled = true
-                        allowFileAccess = false
-                        allowContentAccess = false
-                        domStorageEnabled = false
-                        // App is strictly offline (no INTERNET permission); enforce blockNetworkLoads = true
-                        // while WebViewAssetLoader serves local assets & document streams via shouldInterceptRequest.
-                        blockNetworkLoads = true
-                        blockNetworkImage = true
-                        builtInZoomControls = true
-                        displayZoomControls = false
-                        useWideViewPort = true
-                        loadWithOverviewMode = true
-                    }
-                    addJavascriptInterface(
-                        OfficeViewerBridge(
-                            onLoadedCallback = {
-                                post {
-                                    isLoading = false
-                                    loadedOnce = true
+        Box(modifier = modifier) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        settings.apply {
+                            javaScriptEnabled = true
+                            allowFileAccess = false
+                            allowContentAccess = false
+                            domStorageEnabled = false
+                            // App is strictly offline (no INTERNET permission); enforce blockNetworkLoads = true
+                            // while WebViewAssetLoader serves local assets & document streams via shouldInterceptRequest.
+                            blockNetworkLoads = true
+                            blockNetworkImage = true
+                            setSupportZoom(true)
+                            builtInZoomControls = true
+                            displayZoomControls = false
+                            useWideViewPort = true
+                            loadWithOverviewMode = true
+                        }
+                        addJavascriptInterface(
+                            OfficeViewerBridge(
+                                onLoadedCallback = {
+                                    post {
+                                        isLoading = false
+                                        loadedOnce = true
+                                    }
+                                },
+                                onErrorCallback = { msg ->
+                                    post {
+                                        isLoading = false
+                                        errorMessage = msg
+                                    }
                                 }
-                            },
-                            onErrorCallback = { msg ->
-                                post {
+                            ),
+                            "OfficeBridge"
+                        )
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldInterceptRequest(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): WebResourceResponse? {
+                                val url = request?.url ?: return blockedResponse()
+                                val scheme = url.scheme?.lowercase()
+                                if (scheme == "https" && url.host.equals(ASSET_HOST, ignoreCase = true)) {
+                                    return assetLoader.shouldInterceptRequest(url) ?: blockedResponse()
+                                }
+                                if (scheme == "data" || scheme == "blob") {
+                                    return super.shouldInterceptRequest(view, request)
+                                }
+                                return blockedResponse()
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?
+                            ) {
+                                if (request?.isForMainFrame == true) {
                                     isLoading = false
-                                    errorMessage = msg
+                                    errorMessage = error?.description?.toString()?.takeIf { it.isNotBlank() }
+                                        ?: "Unable to initialize offline viewer."
                                 }
                             }
-                        ),
-                        "OfficeBridge"
-                    )
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldInterceptRequest(
-                            view: WebView?,
-                            request: WebResourceRequest?
-                        ): WebResourceResponse? {
-                            val url = request?.url ?: return blockedResponse()
-                            val scheme = url.scheme?.lowercase()
-                            if (scheme == "https" && url.host.equals(ASSET_HOST, ignoreCase = true)) {
-                                return assetLoader.shouldInterceptRequest(url) ?: blockedResponse()
-                            }
-                            if (scheme == "data" || scheme == "blob") {
-                                return super.shouldInterceptRequest(view, request)
-                            }
-                            return blockedResponse()
-                        }
 
-                        override fun onReceivedError(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                            error: WebResourceError?
-                        ) {
-                            if (request?.isForMainFrame == true) {
+                            override fun onReceivedHttpError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                errorResponse: WebResourceResponse?
+                            ) {
+                                val urlPath = request?.url?.encodedPath.orEmpty()
+                                if (request?.isForMainFrame == true || urlPath.startsWith("/doc/") || urlPath.endsWith(".js")) {
+                                    isLoading = false
+                                    errorMessage = "Offline document asset error (${errorResponse?.statusCode ?: 500})."
+                                }
+                            }
+
+                            override fun onRenderProcessGone(
+                                view: WebView?,
+                                detail: RenderProcessGoneDetail?
+                            ): Boolean {
                                 isLoading = false
-                                errorMessage = error?.description?.toString()?.takeIf { it.isNotBlank() }
-                                    ?: "Unable to initialize offline viewer."
+                                errorMessage = "Document renderer process stopped due to memory pressure. Reopen the file to retry."
+                                return true
+                            }
+
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean = true
+                        }
+                        loadUrl(targetUrl)
+                    }
+                },
+                update = { webView ->
+                    if (loadedOnce) {
+                        if (lastSlideIndex != currentSlideIndex) {
+                            lastSlideIndex = currentSlideIndex
+                            if (payload.viewerAssetName == "pptx_viewer.html") {
+                                webView.evaluateJavascript("window.renderSlide($currentSlideIndex);", null)
                             }
                         }
-
-                        override fun onReceivedHttpError(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                            errorResponse: WebResourceResponse?
-                        ) {
-                            val urlPath = request?.url?.encodedPath.orEmpty()
-                            if (request?.isForMainFrame == true || urlPath.startsWith("/doc/") || urlPath.endsWith(".js")) {
-                                isLoading = false
-                                errorMessage = "Offline document asset error (${errorResponse?.statusCode ?: 500})."
-                            }
+                        if (lastTheme != darkTheme) {
+                            lastTheme = darkTheme
+                            webView.evaluateJavascript("window.setDocumentTheme($darkTheme);", null)
                         }
-
-                        override fun onRenderProcessGone(
-                            view: WebView?,
-                            detail: RenderProcessGoneDetail?
-                        ): Boolean {
-                            isLoading = false
-                            errorMessage = "Document renderer process stopped due to memory pressure. Reopen the file to retry."
-                            return true
-                        }
-
-                        override fun shouldOverrideUrlLoading(
-                            view: WebView?,
-                            request: WebResourceRequest?
-                        ): Boolean = true
-                    }
-                    loadUrl(targetUrl)
-                }
-            },
-            update = { webView ->
-                if (loadedOnce) {
-                    if (lastSlideIndex != currentSlideIndex) {
-                        lastSlideIndex = currentSlideIndex
-                        if (payload.viewerAssetName == "pptx_viewer.html") {
-                            webView.evaluateJavascript("window.renderSlide($currentSlideIndex);", null)
-                        }
-                    }
-                    if (lastTheme != darkTheme) {
-                        lastTheme = darkTheme
-                        webView.evaluateJavascript("window.setDocumentTheme($darkTheme);", null)
-                    }
-                    if (lastZoom != zoomScale) {
-                        lastZoom = zoomScale
-                        if (payload.viewerAssetName != "sheet_viewer.html") {
+                        if (lastZoomCommandSeq != zoomCommandSeq && zoomCommandMode.isNotEmpty()) {
+                            lastZoomCommandSeq = zoomCommandSeq
+                            lastZoom = zoomScale
+                            val quotedMode = JSONObject.quote(zoomCommandMode)
+                            webView.evaluateJavascript("window.setZoomMode($quotedMode, $zoomScale);", null)
+                        } else if (lastZoom != zoomScale) {
+                            lastZoom = zoomScale
                             webView.evaluateJavascript("window.setZoomScale($zoomScale);", null)
                         }
-                    }
-                    if (lastSearch != searchQuery) {
-                        lastSearch = searchQuery
-                        when (payload.viewerAssetName) {
-                            "sheet_viewer.html" -> {
-                                val quoted = JSONObject.quote(searchQuery)
-                                webView.evaluateJavascript("window.setSearchQuery($quoted);", null)
-                            }
-                            "docx_viewer.html" -> {
-                                if (searchQuery.isNotBlank()) {
-                                    webView.findAllAsync(searchQuery)
-                                } else {
-                                    webView.clearMatches()
+                        if (lastSearch != searchQuery) {
+                            lastSearch = searchQuery
+                            when (payload.viewerAssetName) {
+                                "sheet_viewer.html" -> {
+                                    val quoted = JSONObject.quote(searchQuery)
+                                    webView.evaluateJavascript("window.setSearchQuery($quoted);", null)
+                                }
+                                "docx_viewer.html" -> {
+                                    if (searchQuery.isNotBlank()) {
+                                        webView.findAllAsync(searchQuery)
+                                    } else {
+                                        webView.clearMatches()
+                                    }
                                 }
                             }
                         }
                     }
+                },
+                onRelease = { webView ->
+                    webView.removeJavascriptInterface("OfficeBridge")
+                    webView.destroy()
                 }
-            },
-            onRelease = { webView ->
-                webView.removeJavascriptInterface("OfficeBridge")
-                webView.destroy()
-            }
-        )
+            )
 
-        if (isLoading) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator(modifier = Modifier.size(32.dp))
+            if (isLoading) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(32.dp))
+                }
+            }
+
+            errorMessage?.let { err ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         }
-
-        errorMessage?.let { err ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(20.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = err,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                    textAlign = TextAlign.Center
-                )
-            }
-        }
-    }
     }
 }
 
@@ -793,7 +940,7 @@ private fun OfflineStaticHtmlWebView(
     searchQuery: String,
     modifier: Modifier = Modifier
 ) {
-    val textZoomPercent = (100 * zoomScale).toInt().coerceIn(70, 220)
+    val textZoomPercent = (100 * zoomScale).toInt().coerceIn(50, 350)
     var lastLoadedHtml by remember { mutableStateOf<String?>(null) }
     var lastSearchQuery by remember { mutableStateOf("") }
 
@@ -808,8 +955,11 @@ private fun OfflineStaticHtmlWebView(
                     domStorageEnabled = false
                     blockNetworkLoads = true
                     blockNetworkImage = true
+                    setSupportZoom(true)
                     builtInZoomControls = true
                     displayZoomControls = false
+                    useWideViewPort = true
+                    loadWithOverviewMode = true
                     textZoom = textZoomPercent
                 }
                 webViewClient = object : WebViewClient() {

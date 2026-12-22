@@ -429,6 +429,8 @@ fun ViewerScreen(
                             session = session,
                             fontScaleMultiplier = state.preferences.fontScaleMultiplier,
                             searchQuery = searchQuery,
+                            zoomFactor = state.readingPosition.zoomFactor,
+                            onZoomChanged = { zoom -> viewModel.updatePosition { it.copy(zoomFactor = zoom) } },
                             onMessage = viewModel::showMessage
                         )
 
@@ -436,6 +438,8 @@ fun ViewerScreen(
                             session = session,
                             searchQuery = searchQuery,
                             fontScaleMultiplier = state.preferences.fontScaleMultiplier,
+                            zoomFactor = state.readingPosition.zoomFactor,
+                            onZoomChanged = { zoom -> viewModel.updatePosition { it.copy(zoomFactor = zoom) } },
                             onMessage = viewModel::showMessage
                         )
 
@@ -443,6 +447,8 @@ fun ViewerScreen(
                             session = session,
                             currentRow = state.readingPosition.lineNumber,
                             searchQuery = searchQuery,
+                            zoomFactor = state.readingPosition.zoomFactor,
+                            onZoomChanged = { zoom -> viewModel.updatePosition { it.copy(zoomFactor = zoom) } },
                             onRowChanged = { row -> viewModel.updatePosition { it.copy(lineNumber = row) } },
                             onSessionReplaced = viewModel::replaceSession,
                             onMessage = viewModel::showMessage
@@ -460,6 +466,8 @@ fun ViewerScreen(
                             onAdjustNotesFontSize = viewModel::adjustSpeakerNotesFontSize,
                             onMessage = viewModel::showMessage,
                             fontScaleMultiplier = state.preferences.fontScaleMultiplier,
+                            zoomFactor = state.readingPosition.zoomFactor,
+                            onZoomChanged = { zoom -> viewModel.updatePosition { it.copy(zoomFactor = zoom) } },
                             searchQuery = searchQuery,
                             themeMode = state.preferences.themeMode
                         )
@@ -468,6 +476,8 @@ fun ViewerScreen(
                             session = session,
                             themeMode = state.preferences.themeMode,
                             fontScaleMultiplier = state.preferences.fontScaleMultiplier,
+                            zoomFactor = state.readingPosition.zoomFactor,
+                            onZoomChanged = { zoom -> viewModel.updatePosition { it.copy(zoomFactor = zoom) } },
                             onLocatorChanged = { json -> viewModel.updatePosition { it.copy(locatorJson = json) } },
                             onMessage = viewModel::showMessage
                         )

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=0.5, maximum-scale=5.0, user-scalable=yes" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src https://appassets.androidplatform.net 'unsafe-inline'; style-src 'unsafe-inline' https://appassets.androidplatform.net; img-src data:; connect-src https://appassets.androidplatform.net;" />
   <style>
     :root {
@@ -35,15 +35,24 @@
     html, body {
       margin: 0;
       padding: 0;
+      width: 100%;
+      height: 100%;
       background: var(--bg);
       color: var(--text);
       font-family: sans-serif;
       font-size: 13px;
+      overflow: hidden;
+    }
+    /* Keep sheet tabs & pager pinned strictly outside the scrollable/zoomable table viewport */
+    #app {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
     }
     #toolbar {
-      position: sticky;
-      top: 0;
-      z-index: 10;
+      flex: 0 0 auto;
       background: var(--surface);
       border-bottom: 1px solid var(--border);
       padding: 6px 10px;
@@ -101,8 +110,15 @@
       color: var(--muted);
     }
     #table-wrap {
+      flex: 1 1 auto;
       overflow: auto;
+      -webkit-overflow-scrolling: touch;
       width: 100%;
+    }
+    #table-zoom-inner {
+      display: inline-block;
+      min-width: 100%;
+      transform-origin: top left;
     }
     table {
       border-collapse: collapse;
@@ -120,6 +136,9 @@
       vertical-align: top;
     }
     th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
       background: var(--header-bg);
       color: var(--muted);
       font-weight: 600;
@@ -147,19 +166,23 @@
   </style>
 </head>
 <body>
-  <div id="toolbar" style="display:none;">
-    <div id="tabs"></div>
-    <div id="pager">
-      <span id="sheet-meta"></span>
-      <div class="page-controls" id="page-controls" style="display:none;">
-        <button class="page-btn" id="prev-btn">Prev</button>
-        <span id="page-label"></span>
-        <button class="page-btn" id="next-btn">Next</button>
+  <div id="app">
+    <div id="toolbar" style="display:none;">
+      <div id="tabs"></div>
+      <div id="pager">
+        <span id="sheet-meta"></span>
+        <div class="page-controls" id="page-controls" style="display:none;">
+          <button class="page-btn" id="prev-btn">Prev</button>
+          <span id="page-label"></span>
+          <button class="page-btn" id="next-btn">Next</button>
+        </div>
       </div>
     </div>
+    <div id="status">Loading workbook…</div>
+    <div id="table-wrap">
+      <div id="table-zoom-inner"></div>
+    </div>
   </div>
-  <div id="status">Loading workbook…</div>
-  <div id="table-wrap"></div>
 
   <script src="/assets/office_viewer/xlsx.full.min.js"></script>
   <script>
@@ -169,6 +192,7 @@
       const params = new URLSearchParams(window.location.search);
       const token = params.get('token') || '';
       const isDark = params.get('theme') === 'dark';
+      let userScale = Math.max(0.5, Math.min(3.5, parseFloat(params.get('scale') || '1') || 1));
       let searchTerm = (params.get('q') || '').trim().toLowerCase();
       if (isDark) document.body.classList.add('dark');
 
@@ -181,10 +205,40 @@
       const nextBtn = document.getElementById('next-btn');
       const statusEl = document.getElementById('status');
       const tableWrap = document.getElementById('table-wrap');
+      const zoomInner = document.getElementById('table-zoom-inner');
 
       let workbook = null;
       let activeSheetIdx = 0;
       let activePage = 0;
+
+      function applyZoom(preserveScrollRatio) {
+        const prevMaxX = Math.max(1, tableWrap.scrollWidth - tableWrap.clientWidth);
+        const prevMaxY = Math.max(1, tableWrap.scrollHeight - tableWrap.clientHeight);
+        const rx = preserveScrollRatio ? (tableWrap.scrollLeft / prevMaxX) : 0;
+        const ry = preserveScrollRatio ? (tableWrap.scrollTop / prevMaxY) : 0;
+
+        zoomInner.style.zoom = String(userScale.toFixed(4));
+
+        if (preserveScrollRatio) {
+          requestAnimationFrame(() => {
+            const nextMaxX = Math.max(0, tableWrap.scrollWidth - tableWrap.clientWidth);
+            const nextMaxY = Math.max(0, tableWrap.scrollHeight - tableWrap.clientHeight);
+            tableWrap.scrollLeft = Math.round(rx * nextMaxX);
+            tableWrap.scrollTop = Math.round(ry * nextMaxY);
+          });
+        }
+      }
+
+      function computeFitWidthScale() {
+        const table = zoomInner.querySelector('table');
+        if (!table) return 1;
+        const prevZoom = zoomInner.style.zoom;
+        zoomInner.style.zoom = '1';
+        const naturalW = table.scrollWidth || tableWrap.clientWidth;
+        const availW = Math.max(180, tableWrap.clientWidth - 4);
+        zoomInner.style.zoom = prevZoom;
+        return Math.max(0.5, Math.min(2.0, availW / Math.max(1, naturalW)));
+      }
 
       function colName(c) {
         let s = '';
@@ -217,7 +271,7 @@
         if (!workbook) return;
         const sheetName = workbook.SheetNames[activeSheetIdx];
         const ws = workbook.Sheets[sheetName];
-        tableWrap.textContent = '';
+        zoomInner.textContent = '';
 
         if (!ws || !ws['!ref']) {
           metaEl.textContent = sheetName + ' • Empty sheet';
@@ -225,7 +279,7 @@
           const empty = document.createElement('div');
           empty.id = 'status';
           empty.textContent = 'This sheet contains no cells.';
-          tableWrap.appendChild(empty);
+          zoomInner.appendChild(empty);
           return;
         }
 
@@ -316,7 +370,8 @@
           tbody.appendChild(tr);
         }
         table.appendChild(tbody);
-        tableWrap.appendChild(table);
+        zoomInner.appendChild(table);
+        applyZoom(false);
       }
 
       prevBtn.onclick = () => {
@@ -337,6 +392,20 @@
       window.setSearchQuery = function (q) {
         searchTerm = (q || '').trim().toLowerCase();
         renderActiveSheet();
+      };
+
+      window.setZoomScale = function (scale) {
+        userScale = Math.max(0.5, Math.min(3.5, Number(scale) || 1));
+        applyZoom(true);
+      };
+
+      window.setZoomMode = function (mode, scale) {
+        if (mode === 'fit-width') {
+          userScale = computeFitWidthScale();
+        } else {
+          userScale = (typeof scale === 'number' && isFinite(scale)) ? Math.max(0.5, Math.min(3.5, scale)) : 1;
+        }
+        applyZoom(false);
       };
 
       async function boot() {

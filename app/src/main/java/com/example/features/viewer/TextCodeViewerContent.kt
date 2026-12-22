@@ -41,19 +41,24 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -68,6 +73,7 @@ import com.example.renderers.textcode.TextMateSupport
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import io.github.rosemoe.sora.widget.CodeEditor
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @Composable
 fun TextCodeViewerContent(
@@ -80,13 +86,13 @@ fun TextCodeViewerContent(
     onMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    val defaultFontSp = preferences.codeFontSizeSp.coerceIn(10, 36)
 
-    var showLineNumbers by remember(preferences.showLineNumbers) { mutableStateOf(preferences.showLineNumbers) }
-    var wordWrap by remember(preferences.wordWrap) { mutableStateOf(preferences.wordWrap) }
-    var fontSizeSp by remember(preferences.codeFontSizeSp) { mutableIntStateOf(preferences.codeFontSizeSp) }
+    var showLineNumbers by rememberSaveable { mutableStateOf(preferences.showLineNumbers) }
+    var wordWrap by rememberSaveable { mutableStateOf(preferences.wordWrap) }
+    var fontSizeSp by rememberSaveable { mutableIntStateOf(defaultFontSp) }
     var showGoToLineDialog by remember { mutableStateOf(false) }
     var encodingMenuExpanded by remember { mutableStateOf(false) }
 
@@ -109,7 +115,7 @@ fun TextCodeViewerContent(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Code / Text sub-toolbar
+        // Code / Text sub-toolbar strictly OUTSIDE Sora Editor / large-file list
         Surface(
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 1.dp,
@@ -185,11 +191,38 @@ fun TextCodeViewerContent(
                         }
                         TextButton(
                             onClick = { fontSizeSp = (fontSizeSp - 2).coerceAtLeast(10) },
-                            contentPadding = PaddingValues(horizontal = 8.dp)
+                            enabled = fontSizeSp > 10,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("zoom_out_button")
                         ) { Text("A-") }
+                        Surface(
+                            onClick = { fontSizeSp = defaultFontSp },
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("zoom_reset_button")
+                                .semantics {
+                                    contentDescription = "Reset font size (${fontSizeSp}sp)"
+                                }
+                        ) {
+                            Text(
+                                text = "${fontSizeSp}sp",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
+                        }
                         TextButton(
-                            onClick = { fontSizeSp = (fontSizeSp + 2).coerceAtMost(24) },
-                            contentPadding = PaddingValues(horizontal = 8.dp)
+                            onClick = { fontSizeSp = (fontSizeSp + 2).coerceAtMost(36) },
+                            enabled = fontSizeSp < 36,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("zoom_in_button")
                         ) { Text("A+") }
                         if (!session.isLargeFileMode) {
                             IconButton(
@@ -261,6 +294,7 @@ fun TextCodeViewerContent(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .clipToBounds()
             )
         } else {
             LargeFileStreamingLinesView(
@@ -268,11 +302,14 @@ fun TextCodeViewerContent(
                 showLineNumbers = showLineNumbers,
                 wordWrap = wordWrap,
                 fontSizeSp = fontSizeSp,
+                defaultFontSp = defaultFontSp,
+                onFontSizeChanged = { next -> fontSizeSp = next.coerceIn(10, 36) },
                 targetLine = currentLine,
                 onLineChanged = onLineChanged,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .clipToBounds()
             )
         }
     }
@@ -352,6 +389,7 @@ private fun SoraReadOnlyCodeView(
     androidx.compose.runtime.key(session) {
         var editorRef by remember { mutableStateOf<CodeEditor?>(null) }
         var lastAppliedDarkTheme by remember { mutableStateOf<Boolean?>(null) }
+        var lastAppliedFontSizeSp by remember { mutableIntStateOf(-1) }
 
         LaunchedEffect(targetLine, editorRef) {
             val ed = editorRef ?: return@LaunchedEffect
@@ -367,6 +405,8 @@ private fun SoraReadOnlyCodeView(
                     isEditable = false
                     props.disallowSuggestions = true
                     setUndoEnabled(false)
+                    isScalable = true
+                    setScaleTextSizes(10f, 36f)
                     typefaceText = Typeface.MONOSPACE
                     typefaceLineNumber = Typeface.MONOSPACE
                     val scheme = TextMateSupport.applyTheme(ctx, useDarkTheme)
@@ -375,6 +415,8 @@ private fun SoraReadOnlyCodeView(
                     val lang = TextMateSupport.createLanguageForScope(ctx, session.format.textMateScope)
                     if (lang != null) setEditorLanguage(lang)
                     setText(loadedText)
+                    setTextSize(fontSizeSp.toFloat())
+                    lastAppliedFontSizeSp = fontSizeSp
                     val initLine = (targetLine - 1).coerceIn(0, (lineCount - 1).coerceAtLeast(0))
                     runCatching { jumpToLine(initLine) }
                     editorRef = this
@@ -385,7 +427,10 @@ private fun SoraReadOnlyCodeView(
                 editor.isLineNumberEnabled = showLineNumbers
                 editor.isWordwrap = wordWrap
                 editor.tabWidth = tabWidth
-                editor.setTextSize(fontSizeSp.toFloat())
+                if (lastAppliedFontSizeSp != fontSizeSp) {
+                    editor.setTextSize(fontSizeSp.toFloat())
+                    lastAppliedFontSizeSp = fontSizeSp
+                }
                 editor.nonPrintablePaintingFlags = if (showWhitespace) {
                     CodeEditor.FLAG_DRAW_WHITESPACE_LEADING or CodeEditor.FLAG_DRAW_WHITESPACE_INNER
                 } else {
@@ -409,12 +454,28 @@ private fun LargeFileStreamingLinesView(
     showLineNumbers: Boolean,
     wordWrap: Boolean,
     fontSizeSp: Int,
+    defaultFontSp: Int,
+    onFontSizeChanged: (Int) -> Unit,
     targetLine: Int,
     onLineChanged: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val windowSize = 300
-    var windowStart by remember(targetLine) { mutableIntStateOf(targetLine.coerceIn(1, session.totalLines.coerceAtLeast(1))) }
+    val limits = ZoomLimits.TEXT_CODE
+    var windowStart by rememberSaveable(session.source.uriString) {
+        mutableIntStateOf(targetLine.coerceIn(1, session.totalLines.coerceAtLeast(1)))
+    }
+    var gestureScale by remember(fontSizeSp, defaultFontSp) {
+        mutableFloatStateOf((fontSizeSp.toFloat() / defaultFontSp.coerceAtLeast(10)).coerceIn(limits.minScale, limits.maxScale))
+    }
+
+    LaunchedEffect(targetLine) {
+        val safeTarget = targetLine.coerceIn(1, session.totalLines.coerceAtLeast(1))
+        if (safeTarget < windowStart || safeTarget >= windowStart + windowSize) {
+            windowStart = safeTarget
+        }
+    }
+
     val lines by produceState<List<IndexedTextLine>>(initialValue = emptyList(), windowStart, session) {
         value = runCatching { session.readLineWindow(windowStart, windowSize) }.getOrDefault(emptyList())
     }
@@ -451,31 +512,48 @@ private fun LargeFileStreamingLinesView(
             ) { Text("Next $windowSize lines") }
         }
 
-        SelectionContainer {
-            LazyColumn(
-                state = listState,
-                contentPadding = PaddingValues(12.dp),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .let { if (!wordWrap) it.horizontalScroll(hScroll) else it }
-            ) {
-                items(lines, key = { it.lineNumber }) { item ->
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        if (showLineNumbers) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clipToBounds()
+                .focalZoomAndPan(
+                    scaleProvider = { gestureScale },
+                    panProvider = { Offset.Zero },
+                    limits = limits,
+                    allowVerticalPan = false,
+                    onTransformChange = { nextScale, _ ->
+                        gestureScale = nextScale
+                        onFontSizeChanged((defaultFontSp * nextScale).roundToInt().coerceIn(10, 36))
+                    }
+                )
+        ) {
+            SelectionContainer {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(12.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .let { if (!wordWrap) it.horizontalScroll(hScroll) else it }
+                ) {
+                    items(lines, key = { it.lineNumber }) { item ->
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            if (showLineNumbers) {
+                                Text(
+                                    text = item.lineNumber.toString().padStart(6, ' '),
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = fontSizeSp.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                            }
                             Text(
-                                text = item.lineNumber.toString().padStart(6, ' '),
+                                text = item.content,
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = fontSizeSp.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                softWrap = wordWrap
                             )
-                            Spacer(modifier = Modifier.width(12.dp))
                         }
-                        Text(
-                            text = item.content,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = fontSizeSp.sp,
-                            softWrap = wordWrap
-                        )
                     }
                 }
             }

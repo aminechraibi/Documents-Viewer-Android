@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=0.5, maximum-scale=5.0, user-scalable=yes" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src https://appassets.androidplatform.net 'unsafe-inline'; style-src 'unsafe-inline' https://appassets.androidplatform.net; img-src data: blob: https://appassets.androidplatform.net; font-src data: https://appassets.androidplatform.net; connect-src https://appassets.androidplatform.net;" />
   <style>
     :root {
@@ -19,10 +19,19 @@
     html, body {
       margin: 0;
       padding: 0;
+      width: 100%;
+      height: 100%;
       background: var(--canvas-bg);
       color: var(--text-color);
       font-family: sans-serif;
-      min-height: 100%;
+      overflow: hidden;
+    }
+    #stage {
+      width: 100%;
+      height: 100%;
+      overflow: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 8px 8px 24px 8px;
     }
     #status {
       padding: 24px 16px;
@@ -30,25 +39,25 @@
       color: var(--muted-color);
       font-size: 14px;
     }
-    #stage {
-      width: 100%;
-      overflow-x: auto;
-      padding: 8px 0 24px 0;
-    }
     #stage .docx-wrapper {
       background: transparent !important;
-      padding: 8px !important;
-      align-items: center !important;
+      padding: 4px !important;
+      display: block !important;
+      width: max-content !important;
+      min-width: 100% !important;
+      margin: 0 auto !important;
+      transform-origin: top left;
     }
     #stage .docx-wrapper > section.docx {
       box-shadow: 0 2px 10px rgba(15, 23, 42, 0.14) !important;
-      margin-bottom: 14px !important;
+      margin: 0 auto 14px auto !important;
     }
   </style>
 </head>
 <body>
-  <div id="status">Rendering Word document…</div>
-  <div id="stage"></div>
+  <div id="stage">
+    <div id="status">Rendering Word document…</div>
+  </div>
   <script src="/assets/office_viewer/jszip.min.js"></script>
   <script src="/assets/office_viewer/docx-preview.min.js"></script>
   <script>
@@ -56,21 +65,47 @@
       const params = new URLSearchParams(window.location.search);
       const token = params.get('token') || '';
       const isDark = params.get('theme') === 'dark';
-      let userScale = parseFloat(params.get('scale') || '1') || 1;
+      let userScale = Math.max(0.5, Math.min(4.0, parseFloat(params.get('scale') || '1') || 1));
+      let zoomMode = 'fit-width';
       if (isDark) document.body.classList.add('dark');
 
       const statusEl = document.getElementById('status');
       const stageEl = document.getElementById('stage');
 
-      function applyResponsiveZoom() {
+      function computeBaseFitZoom(firstPage) {
+        const naturalW = firstPage.offsetWidth || 794;
+        const naturalH = firstPage.offsetHeight || 1123;
+        const availW = Math.max(200, stageEl.clientWidth - 24);
+        const availH = Math.max(200, stageEl.clientHeight - 28);
+        if (zoomMode === 'fit-page') {
+          return Math.min(availW / naturalW, availH / naturalH);
+        }
+        return availW / naturalW;
+      }
+
+      function applyResponsiveZoom(preserveScrollRatio) {
         const wrapper = stageEl.querySelector('.docx-wrapper');
         if (!wrapper) return;
         const firstPage = wrapper.querySelector('section.docx');
         if (!firstPage) return;
-        const naturalWidth = firstPage.offsetWidth || 794;
-        const availWidth = Math.max(240, window.innerWidth - 20);
-        const fitZoom = Math.min(1.0, availWidth / naturalWidth);
-        wrapper.style.zoom = String((fitZoom * userScale).toFixed(4));
+
+        const prevScrollH = Math.max(1, stageEl.scrollHeight - stageEl.clientHeight);
+        const prevScrollW = Math.max(1, stageEl.scrollWidth - stageEl.clientWidth);
+        const ratioY = preserveScrollRatio ? (stageEl.scrollTop / prevScrollH) : 0;
+        const ratioX = preserveScrollRatio ? (stageEl.scrollLeft / prevScrollW) : 0;
+
+        const baseFit = computeBaseFitZoom(firstPage);
+        const finalZoom = Math.max(0.2, Math.min(4.5, baseFit * userScale));
+        wrapper.style.zoom = String(finalZoom.toFixed(4));
+
+        if (preserveScrollRatio) {
+          requestAnimationFrame(() => {
+            const nextScrollH = Math.max(0, stageEl.scrollHeight - stageEl.clientHeight);
+            const nextScrollW = Math.max(0, stageEl.scrollWidth - stageEl.clientWidth);
+            stageEl.scrollTop = Math.round(ratioY * nextScrollH);
+            stageEl.scrollLeft = Math.round(ratioX * nextScrollW);
+          });
+        }
       }
 
       window.setDocumentTheme = function (dark) {
@@ -78,11 +113,30 @@
       };
 
       window.setZoomScale = function (scale) {
-        userScale = Math.max(0.5, Math.min(3.0, Number(scale) || 1));
-        applyResponsiveZoom();
+        userScale = Math.max(0.5, Math.min(4.0, Number(scale) || 1));
+        zoomMode = 'fit-width';
+        applyResponsiveZoom(true);
       };
 
-      window.addEventListener('resize', applyResponsiveZoom);
+      window.setZoomMode = function (mode, scale) {
+        if (mode === 'fit-page') {
+          zoomMode = 'fit-page';
+          userScale = 1;
+          applyResponsiveZoom(false);
+          stageEl.scrollTop = 0;
+          stageEl.scrollLeft = 0;
+        } else if (mode === 'fit-width' || mode === 'reset') {
+          zoomMode = 'fit-width';
+          userScale = (typeof scale === 'number' && isFinite(scale)) ? Math.max(0.5, Math.min(4.0, scale)) : 1;
+          applyResponsiveZoom(true);
+        }
+      };
+
+      let resizeTimer = null;
+      window.addEventListener('resize', () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => applyResponsiveZoom(true), 60);
+      });
 
       async function boot() {
         try {
@@ -105,8 +159,8 @@
             useBase64URL: true
           });
           statusEl.style.display = 'none';
-          applyResponsiveZoom();
-          requestAnimationFrame(applyResponsiveZoom);
+          applyResponsiveZoom(false);
+          requestAnimationFrame(() => applyResponsiveZoom(false));
           const pages = stageEl.querySelectorAll('section.docx').length || 1;
           window.OfficeBridge?.onLoaded(pages);
         } catch (err) {

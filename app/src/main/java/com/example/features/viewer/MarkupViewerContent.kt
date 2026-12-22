@@ -7,13 +7,17 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -39,12 +43,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -64,15 +72,25 @@ fun MarkupViewerContent(
     session: MarkupDocumentSession,
     fontScaleMultiplier: Float,
     searchQuery: String = "",
+    zoomFactor: Float = 1f,
+    onZoomChanged: (Float) -> Unit = {},
     onMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var showSourceMode by remember { mutableStateOf(false) }
+    val limits = ZoomLimits.MARKUP
+    var showSourceMode by rememberSaveable { mutableStateOf(false) }
+    var zoomScale by rememberSaveable { mutableFloatStateOf(ZoomMath.clampScale(zoomFactor, limits)) }
     var showTocSheet by remember { mutableStateOf(false) }
     var pendingExternalUrl by remember { mutableStateOf<String?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var webMatchCount by remember { mutableIntStateOf(0) }
+
+    fun setZoom(next: Float) {
+        val clamped = ZoomMath.clampScale(next, limits)
+        zoomScale = clamped
+        onZoomChanged(clamped)
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         Surface(
@@ -80,33 +98,47 @@ fun MarkupViewerContent(
             tonalElevation = 1.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = !showSourceMode,
-                        onClick = { showSourceMode = false },
-                        label = { Text("Preview") },
-                        leadingIcon = { Icon(Icons.Filled.Visibility, contentDescription = null) }
-                    )
-                    FilterChip(
-                        selected = showSourceMode,
-                        onClick = { showSourceMode = true },
-                        label = { Text("Source") },
-                        leadingIcon = { Icon(Icons.Filled.Code, contentDescription = null) }
-                    )
-                }
-                if (session.headings.isNotEmpty()) {
-                    IconButton(
-                        onClick = { showTocSheet = true },
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Toc, contentDescription = "Document headings")
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .widthIn(min = maxWidth)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !showSourceMode,
+                            onClick = { showSourceMode = false },
+                            label = { Text("Preview") },
+                            leadingIcon = { Icon(Icons.Filled.Visibility, contentDescription = null) }
+                        )
+                        FilterChip(
+                            selected = showSourceMode,
+                            onClick = { showSourceMode = true },
+                            label = { Text("Source") },
+                            leadingIcon = { Icon(Icons.Filled.Code, contentDescription = null) }
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ZoomControlsBar(
+                            scale = zoomScale,
+                            limits = limits,
+                            activeMode = if (zoomScale == 1f) ZoomMode.FIT_WIDTH else ZoomMode.CUSTOM,
+                            onZoomOut = { setZoom(zoomScale - limits.step) },
+                            onZoomIn = { setZoom(zoomScale + limits.step) },
+                            onReset = { setZoom(1f) },
+                            onFitWidth = { setZoom(1f) }
+                        )
+                        if (session.headings.isNotEmpty()) {
+                            IconButton(
+                                onClick = { showTocSheet = true },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Toc, contentDescription = "Document headings")
+                            }
+                        }
                     }
                 }
             }
@@ -179,33 +211,49 @@ fun MarkupViewerContent(
                     }
                 }
             }
-            SelectionContainer {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(16.dp)
-                ) {
-                    if (highlightedSource != null) {
-                        Text(
-                            text = highlightedSource,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = (14 * fontScaleMultiplier).sp
-                        )
-                    } else {
-                        Text(
-                            text = session.rawSource,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = (14 * fontScaleMultiplier).sp
-                        )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clipToBounds()
+                    .focalZoomAndPan(
+                        scaleProvider = { zoomScale },
+                        panProvider = { Offset.Zero },
+                        limits = limits,
+                        allowVerticalPan = false,
+                        onTransformChange = { nextScale, _ -> zoomScale = nextScale },
+                        onTransformSettled = { settledScale, _ -> onZoomChanged(settledScale) }
+                    )
+            ) {
+                SelectionContainer {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .horizontalScroll(rememberScrollState())
+                            .padding(16.dp)
+                    ) {
+                        val effectiveSp = (14f * fontScaleMultiplier * zoomScale).coerceIn(9f, 38f).sp
+                        if (highlightedSource != null) {
+                            Text(
+                                text = highlightedSource,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = effectiveSp
+                            )
+                        } else {
+                            Text(
+                                text = session.rawSource,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = effectiveSp
+                            )
+                        }
                     }
                 }
             }
         } else {
             SandboxedOfflineWebView(
                 sanitizedHtml = session.sanitizedHtml,
-                textZoomPercent = (100 * fontScaleMultiplier).toInt().coerceIn(70, 200),
+                textZoomPercent = (100 * zoomScale * fontScaleMultiplier).toInt().coerceIn(60, 350),
                 searchQuery = searchQuery,
                 onExternalLinkTapped = { url -> pendingExternalUrl = url },
                 onFindMatchesChanged = { count -> webMatchCount = count },
@@ -213,6 +261,7 @@ fun MarkupViewerContent(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .clipToBounds()
             )
         }
     }
@@ -296,8 +345,11 @@ private fun SandboxedOfflineWebView(
                     domStorageEnabled = false
                     blockNetworkLoads = true
                     blockNetworkImage = true
+                    setSupportZoom(true)
                     builtInZoomControls = true
                     displayZoomControls = false
+                    useWideViewPort = true
+                    loadWithOverviewMode = true
                     textZoom = textZoomPercent
                 }
                 setFindListener { _, numberOfMatches, isDoneCounting ->

@@ -254,12 +254,14 @@ class ViewerViewModel(
 
     fun updatePosition(transform: (ReadingPosition) -> ReadingPosition) {
         val session = activeSession ?: return
-        val updated = transform(readingPosition.value)
+        val previous = readingPosition.value
+        val updated = transform(previous)
+        if (updated == previous) return
         readingPosition.value = updated
         viewModelScope.launch {
             libraryRepository.updateReadingPosition(session.source.uriString, updated)
         }
-        if (session is OfficeDocumentSession && speakerNotesEnabled.value) {
+        if (session is OfficeDocumentSession && speakerNotesEnabled.value && updated.pageIndex != previous.pageIndex) {
             loadNotesForSlide(session, updated.pageIndex)
         }
     }

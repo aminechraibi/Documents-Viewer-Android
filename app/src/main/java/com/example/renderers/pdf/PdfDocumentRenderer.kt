@@ -150,7 +150,7 @@ private class PdfSessionImpl(
 
     override suspend fun renderPage(pageIndex: Int, targetWidthPx: Int, zoomFactor: Float): Bitmap? {
         if (isClosed || pageIndex !in 0 until pageCount) return null
-        val clampedZoom = zoomFactor.coerceIn(0.5f, 3.0f)
+        val clampedZoom = zoomFactor.coerceIn(0.5f, 5.0f)
         val widthBucket = ((targetWidthPx * clampedZoom).toInt().coerceIn(240, 2400) / 120) * 120
         val cacheKey = "${source.uriString}:p$pageIndex:w$widthBucket"
         memoryCache.get(cacheKey)?.let { return it }

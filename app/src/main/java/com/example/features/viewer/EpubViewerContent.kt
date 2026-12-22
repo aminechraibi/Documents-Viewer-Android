@@ -6,17 +6,21 @@ import android.content.Intent
 import android.net.Uri
 import android.view.View
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.NavigateBefore
 import androidx.compose.material.icons.automirrored.filled.NavigateNext
@@ -52,13 +56,12 @@ import androidx.fragment.app.FragmentContainerView
 import com.example.core.model.ThemeMode
 import com.example.core.rendering.EpubDocumentSession
 import kotlinx.coroutines.launch
-import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.navigator.epub.EpubPreferences
 import org.readium.r2.navigator.preferences.Theme
+import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Link
-import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.util.AbsoluteUrl
 import org.readium.r2.shared.util.Url
 
@@ -68,6 +71,8 @@ fun EpubViewerContent(
     session: EpubDocumentSession,
     themeMode: ThemeMode,
     fontScaleMultiplier: Float,
+    zoomFactor: Float = 1f,
+    onZoomChanged: (Float) -> Unit = {},
     onLocatorChanged: (String) -> Unit,
     onMessage: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -90,11 +95,16 @@ fun EpubViewerContent(
     val context = LocalContext.current
     val activity = remember(context) { context.findFragmentActivity() }
     val coroutineScope = rememberCoroutineScope()
+    val limits = ZoomLimits.EPUB
 
-    var fontScale by remember(fontScaleMultiplier) { mutableDoubleStateOf(fontScaleMultiplier.toDouble().coerceIn(0.75, 2.0)) }
+    val initialScale = (if (zoomFactor != 1f) zoomFactor else fontScaleMultiplier)
+        .toDouble()
+        .coerceIn(limits.minScale.toDouble(), limits.maxScale.toDouble())
+
+    var fontScale by rememberSaveable { mutableDoubleStateOf(initialScale) }
     var showTocSheet by remember { mutableStateOf(false) }
     var pendingExternalUrl by remember { mutableStateOf<String?>(null) }
-    var progressLabel by remember { mutableStateOf("Reading EPUB") }
+    var progressLabel by rememberSaveable { mutableStateOf("Reading EPUB") }
     var navigatorRef by remember { mutableStateOf<EpubNavigatorFragment?>(null) }
 
     val isDark = when (themeMode) {
@@ -106,47 +116,67 @@ fun EpubViewerContent(
     val containerId = rememberSaveable { View.generateViewId() }
     val fragmentTag = remember(session) { "epub_nav_${session.source.uriString.hashCode()}" }
 
+    fun updateScale(next: Double) {
+        val clamped = next.coerceIn(limits.minScale.toDouble(), limits.maxScale.toDouble())
+        fontScale = clamped
+        onZoomChanged(clamped.toFloat())
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
+        // Sub-toolbar strictly OUTSIDE FragmentContainerView
         Surface(
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 1.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = {
-                            coroutineScope.launch { navigatorRef?.goBackward(animated = true) }
-                        },
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.NavigateBefore, contentDescription = "Previous chapter/page")
-                    }
-                    Text(text = progressLabel, style = MaterialTheme.typography.labelLarge)
-                    IconButton(
-                        onClick = {
-                            coroutineScope.launch { navigatorRef?.goForward(animated = true) }
-                        },
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.NavigateNext, contentDescription = "Next chapter/page")
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { fontScale = (fontScale - 0.15).coerceAtLeast(0.75) }) { Text("A-") }
-                    TextButton(onClick = { fontScale = (fontScale + 0.15).coerceAtMost(2.0) }) { Text("A+") }
-                    if (session.tableOfContents.isNotEmpty()) {
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .widthIn(min = maxWidth)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
-                            onClick = { showTocSheet = true },
+                            onClick = {
+                                coroutineScope.launch { navigatorRef?.goBackward(animated = true) }
+                            },
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.Toc, contentDescription = "Table of contents")
+                            Icon(Icons.AutoMirrored.Filled.NavigateBefore, contentDescription = "Previous chapter/page")
+                        }
+                        Text(
+                            text = progressLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        IconButton(
+                            onClick = {
+                                coroutineScope.launch { navigatorRef?.goForward(animated = true) }
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.NavigateNext, contentDescription = "Next chapter/page")
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ZoomControlsBar(
+                            scale = fontScale.toFloat(),
+                            limits = limits,
+                            onZoomOut = { updateScale(fontScale - limits.step.toDouble()) },
+                            onZoomIn = { updateScale(fontScale + limits.step.toDouble()) },
+                            onReset = { updateScale(1.0) }
+                        )
+                        if (session.tableOfContents.isNotEmpty()) {
+                            IconButton(
+                                onClick = { showTocSheet = true },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Toc, contentDescription = "Table of contents")
+                            }
                         }
                     }
                 }

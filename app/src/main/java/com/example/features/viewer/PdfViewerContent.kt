@@ -4,10 +4,6 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculatePan
-import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,8 +28,6 @@ import androidx.compose.material.icons.automirrored.filled.NavigateNext
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.ViewAgenda
-import androidx.compose.material.icons.filled.ZoomIn
-import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -53,25 +47,27 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.core.rendering.PageSearchMatch
 import com.example.core.rendering.PagedDocumentSession
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 @Composable
 fun PdfViewerContent(
@@ -87,12 +83,24 @@ fun PdfViewerContent(
 ) {
     val coroutineScope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    val limits = ZoomLimits.PDF
 
-    var continuousMode by remember { mutableStateOf(true) }
-    var showThumbnails by remember { mutableStateOf(false) }
+    var continuousMode by rememberSaveable { mutableStateOf(true) }
+    var showThumbnails by rememberSaveable { mutableStateOf(false) }
     var showJumpDialog by remember { mutableStateOf(false) }
-    var pinchScale by remember(zoomFactor) { mutableFloatStateOf(zoomFactor.coerceIn(1f, 3f)) }
-    var panOffset by remember { mutableStateOf(Offset.Zero) }
+
+    val initialScale = ZoomMath.clampScale(zoomFactor, limits)
+    var displayScale by rememberSaveable { mutableFloatStateOf(initialScale) }
+    var renderScale by rememberSaveable { mutableFloatStateOf(initialScale) }
+    var zoomModeName by rememberSaveable { mutableStateOf(ZoomMode.FIT_WIDTH.name) }
+    var panX by rememberSaveable { mutableFloatStateOf(0f) }
+    var panY by rememberSaveable { mutableFloatStateOf(0f) }
+    var pageAspectRatio by rememberSaveable { mutableFloatStateOf(0.7727f) }
+
+    val zoomMode = runCatching { ZoomMode.valueOf(zoomModeName) }.getOrDefault(ZoomMode.FIT_WIDTH)
+
+    var lastViewportWidthPx by remember { mutableFloatStateOf(0f) }
+    var lastViewportHeightPx by remember { mutableFloatStateOf(0f) }
 
     val searchMatches by produceState(initialValue = emptyList<PageSearchMatch>(), searchQuery, session) {
         value = if (searchQuery.isNotBlank() && session.supportsNativeSearch) {
@@ -102,7 +110,9 @@ fun PdfViewerContent(
         }
     }
 
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = currentPage.coerceIn(0, (session.pageCount - 1).coerceAtLeast(0)))
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = currentPage.coerceIn(0, (session.pageCount - 1).coerceAtLeast(0))
+    )
 
     LaunchedEffect(listState.firstVisibleItemIndex) {
         if (continuousMode && session.pageCount > 0 && listState.firstVisibleItemIndex != currentPage) {
@@ -116,22 +126,55 @@ fun PdfViewerContent(
         }
     }
 
+    fun applyZoomImmediate(scale: Float, mode: ZoomMode, resetPan: Boolean) {
+        val clamped = ZoomMath.clampScale(scale, limits)
+        displayScale = clamped
+        renderScale = clamped
+        zoomModeName = mode.name
+        if (resetPan || clamped <= 1.001f) {
+            panX = 0f
+            panY = 0f
+        } else if (lastViewportWidthPx > 0f && lastViewportHeightPx > 0f) {
+            val vp = IntSize(lastViewportWidthPx.toInt(), lastViewportHeightPx.toInt())
+            val contentBase = if (continuousMode) {
+                vp
+            } else {
+                IntSize(vp.width, (vp.width / pageAspectRatio.coerceAtLeast(0.2f)).toInt().coerceAtLeast(1))
+            }
+            val clampedPan = ZoomMath.clampPan(
+                pan = Offset(panX, panY),
+                scale = clamped,
+                viewportSize = vp,
+                contentBaseSize = contentBase,
+                allowVerticalPan = !continuousMode
+            )
+            panX = clampedPan.x
+            panY = clampedPan.y
+        }
+        onZoomChanged(clamped)
+    }
+
+    fun fitToPage() {
+        val target = ZoomMath.computeFitToPageRelativeScale(
+            viewportWidth = lastViewportWidthPx,
+            viewportHeight = lastViewportHeightPx,
+            pageAspectRatio = pageAspectRatio,
+            limits = limits
+        )
+        applyZoomImmediate(target, ZoomMode.FIT_PAGE, resetPan = true)
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
-        // Sub-toolbar for PDF controls
+        // Sub-toolbar strictly OUTSIDE zoomable viewport
         Surface(
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 1.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .horizontalScroll(rememberScrollState())
-                        .widthIn(min = maxWidth)
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                val availableWidth = maxWidth
+                val isCompact = availableWidth < 600.dp
+                val pageNavCluster: @Composable () -> Unit = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = { if (currentPage > 0) onPageChanged(currentPage - 1) },
@@ -167,31 +210,21 @@ fun PdfViewerContent(
                             Icon(Icons.AutoMirrored.Filled.NavigateNext, contentDescription = "Next page")
                         }
                     }
-
+                }
+                val zoomCluster: @Composable () -> Unit = {
+                    ZoomControlsBar(
+                        scale = displayScale,
+                        limits = limits,
+                        activeMode = zoomMode,
+                        onZoomOut = { applyZoomImmediate(displayScale - limits.step, ZoomMode.CUSTOM, resetPan = false) },
+                        onZoomIn = { applyZoomImmediate(displayScale + limits.step, ZoomMode.CUSTOM, resetPan = false) },
+                        onReset = { applyZoomImmediate(1f, ZoomMode.FIT_WIDTH, resetPan = true) },
+                        onFitWidth = { applyZoomImmediate(1f, ZoomMode.FIT_WIDTH, resetPan = true) },
+                        onFitPage = { fitToPage() }
+                    )
+                }
+                val actionCluster: @Composable () -> Unit = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = {
-                                val next = (pinchScale - 0.25f).coerceIn(1f, 3f)
-                                pinchScale = next
-                                if (next <= 1.01f) panOffset = Offset.Zero
-                                onZoomChanged(next)
-                            },
-                            enabled = pinchScale > 1.01f,
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom out")
-                        }
-                        IconButton(
-                            onClick = {
-                                val next = (pinchScale + 0.25f).coerceIn(1f, 3f)
-                                pinchScale = next
-                                onZoomChanged(next)
-                            },
-                            enabled = pinchScale < 3f,
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom in")
-                        }
                         if (session.supportsNativeTextCopy) {
                             IconButton(
                                 onClick = {
@@ -217,10 +250,59 @@ fun PdfViewerContent(
                             Icon(Icons.Filled.GridView, contentDescription = "Toggle page thumbnails")
                         }
                         IconButton(
-                            onClick = { continuousMode = !continuousMode },
+                            onClick = {
+                                continuousMode = !continuousMode
+                                panY = 0f
+                            },
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
-                            Icon(Icons.Filled.ViewAgenda, contentDescription = if (continuousMode) "Single page mode" else "Continuous scroll mode")
+                            Icon(
+                                Icons.Filled.ViewAgenda,
+                                contentDescription = if (continuousMode) "Single page mode" else "Continuous scroll mode"
+                            )
+                        }
+                    }
+                }
+
+                if (isCompact) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .widthIn(min = availableWidth - 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            pageNavCluster()
+                            actionCluster()
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            zoomCluster()
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .widthIn(min = maxWidth)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        pageNavCluster()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            zoomCluster()
+                            actionCluster()
                         }
                     }
                 }
@@ -258,44 +340,98 @@ fun PdfViewerContent(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .clipToBounds()
                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                .pointerInput(Unit) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        do {
-                            val event = awaitPointerEvent()
-                            val pressedCount = event.changes.count { it.pressed }
-                            if (pressedCount >= 2 || pinchScale > 1.01f) {
-                                val zoomChange = event.calculateZoom()
-                                val panChange = event.calculatePan()
-                                val nextScale = (pinchScale * zoomChange).coerceIn(1f, 3f)
-                                if (pressedCount >= 2 || zoomChange != 1f) {
-                                    pinchScale = nextScale
-                                    onZoomChanged(nextScale)
-                                    val maxPanX = (size.width * (nextScale - 1f)) / 2f
-                                    val maxPanY = (size.height * (nextScale - 1f)) / 2f
-                                    panOffset = if (nextScale <= 1.01f) {
-                                        Offset.Zero
-                                    } else {
-                                        Offset(
-                                            x = (panOffset.x + panChange.x).coerceIn(-maxPanX, maxPanX),
-                                            y = (panOffset.y + panChange.y).coerceIn(-maxPanY, maxPanY)
-                                        )
-                                    }
-                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
-                                } else if (pinchScale > 1.01f && kotlin.math.abs(panChange.x) > kotlin.math.abs(panChange.y)) {
-                                    val maxPanX = (size.width * (pinchScale - 1f)) / 2f
-                                    panOffset = panOffset.copy(
-                                        x = (panOffset.x + panChange.x).coerceIn(-maxPanX, maxPanX)
-                                    )
-                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
-                                }
-                            }
-                        } while (event.changes.any { it.pressed })
-                    }
-                }
         ) {
-            val viewportWidthPx = with(LocalDensity.current) { maxWidth.toPx().toInt().coerceAtLeast(320) }
+            val density = LocalDensity.current
+            val viewportWidthPx = with(density) { maxWidth.toPx().coerceAtLeast(320f) }
+            val viewportHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(240f) }
+            val fitPageScale = remember(viewportWidthPx, viewportHeightPx, pageAspectRatio) {
+                ZoomMath.computeFitToPageRelativeScale(
+                    viewportWidth = viewportWidthPx,
+                    viewportHeight = viewportHeightPx,
+                    pageAspectRatio = pageAspectRatio,
+                    limits = limits
+                )
+            }
+
+            // Re-clamp pan offset whenever viewport rotates or resizes
+            LaunchedEffect(viewportWidthPx, viewportHeightPx, displayScale, continuousMode, pageAspectRatio) {
+                lastViewportWidthPx = viewportWidthPx
+                lastViewportHeightPx = viewportHeightPx
+                val vp = IntSize(viewportWidthPx.toInt(), viewportHeightPx.toInt())
+                val contentBase = if (continuousMode) {
+                    vp
+                } else {
+                    IntSize(vp.width, (vp.width / pageAspectRatio.coerceAtLeast(0.2f)).toInt().coerceAtLeast(1))
+                }
+                val clamped = ZoomMath.clampPan(
+                    pan = Offset(panX, panY),
+                    scale = displayScale,
+                    viewportSize = vp,
+                    contentBaseSize = contentBase,
+                    allowVerticalPan = !continuousMode
+                )
+                panX = clamped.x
+                panY = clamped.y
+            }
+
+            // Recompute fit-to-page zoom when rotating/entering fullscreen in FIT_PAGE mode
+            LaunchedEffect(fitPageScale, zoomMode) {
+                if (zoomMode == ZoomMode.FIT_PAGE && abs(displayScale - fitPageScale) > 0.01f) {
+                    displayScale = fitPageScale
+                    renderScale = fitPageScale
+                    panX = 0f
+                    panY = 0f
+                }
+            }
+
+            val gestureModifier = Modifier
+                .fillMaxSize()
+                .focalZoomAndPan(
+                    scaleProvider = { displayScale },
+                    panProvider = { Offset(panX, panY) },
+                    limits = limits,
+                    allowVerticalPan = !continuousMode,
+                    contentBaseSizeProvider = { vp ->
+                        if (continuousMode) {
+                            vp
+                        } else {
+                            IntSize(vp.width, (vp.width / pageAspectRatio.coerceAtLeast(0.2f)).toInt().coerceAtLeast(1))
+                        }
+                    },
+                    baseFitScaleProvider = {
+                        if (zoomMode == ZoomMode.FIT_PAGE) fitPageScale else 1f
+                    },
+                    onTransformChange = { nextScale, nextPan ->
+                        displayScale = nextScale
+                        panX = nextPan.x
+                        panY = nextPan.y
+                        zoomModeName = when {
+                            abs(nextScale - 1f) < 0.02f -> ZoomMode.FIT_WIDTH.name
+                            abs(nextScale - fitPageScale) < 0.02f -> ZoomMode.FIT_PAGE.name
+                            else -> ZoomMode.CUSTOM.name
+                        }
+                    },
+                    onTransformSettled = { settledScale, _ ->
+                        renderScale = settledScale
+                        onZoomChanged(settledScale)
+                    },
+                    onSwipePrev = if (!continuousMode && currentPage > 0) {
+                        {
+                            panX = 0f
+                            panY = 0f
+                            onPageChanged(currentPage - 1)
+                        }
+                    } else null,
+                    onSwipeNext = if (!continuousMode && currentPage < session.pageCount - 1) {
+                        {
+                            panX = 0f
+                            panY = 0f
+                            onPageChanged(currentPage + 1)
+                        }
+                    } else null
+                )
 
             if (session.pageCount <= 0) {
                 Box(
@@ -309,48 +445,66 @@ fun PdfViewerContent(
                     )
                 }
             } else if (continuousMode) {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = pinchScale
-                            scaleY = pinchScale
-                            translationX = panOffset.x
+                Box(modifier = gestureModifier) {
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = displayScale
+                                scaleY = displayScale
+                                translationX = panX
+                            }
+                    ) {
+                        items(session.pageCount, key = { it }) { pageIdx ->
+                            PdfPageBitmapCard(
+                                session = session,
+                                pageIndex = pageIdx,
+                                targetWidthPx = viewportWidthPx.toInt().coerceAtLeast(320),
+                                zoomFactor = renderScale,
+                                prefetchAdjacent = prefetchAdjacent,
+                                onAspectRatioResolved = { idx, ratio ->
+                                    if (idx == currentPage && ratio > 0.1f) {
+                                        pageAspectRatio = ratio
+                                    }
+                                }
+                            )
                         }
-                ) {
-                    items(session.pageCount, key = { it }) { pageIdx ->
-                        PdfPageBitmapCard(
-                            session = session,
-                            pageIndex = pageIdx,
-                            targetWidthPx = viewportWidthPx,
-                            zoomFactor = pinchScale,
-                            prefetchAdjacent = prefetchAdjacent
-                        )
                     }
                 }
             } else {
+                val safePage = currentPage.coerceIn(0, session.pageCount - 1)
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(12.dp)
-                        .graphicsLayer {
-                            scaleX = pinchScale
-                            scaleY = pinchScale
-                            translationX = panOffset.x
-                            translationY = panOffset.y
-                        },
+                    modifier = gestureModifier,
                     contentAlignment = Alignment.Center
                 ) {
-                    PdfPageBitmapCard(
-                        session = session,
-                        pageIndex = currentPage.coerceIn(0, session.pageCount - 1),
-                        targetWidthPx = viewportWidthPx,
-                        zoomFactor = pinchScale,
-                        prefetchAdjacent = prefetchAdjacent
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(12.dp)
+                            .graphicsLayer {
+                                scaleX = displayScale
+                                scaleY = displayScale
+                                translationX = panX
+                                translationY = panY
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PdfPageBitmapCard(
+                            session = session,
+                            pageIndex = safePage,
+                            targetWidthPx = viewportWidthPx.toInt().coerceAtLeast(320),
+                            zoomFactor = renderScale,
+                            prefetchAdjacent = prefetchAdjacent,
+                            onAspectRatioResolved = { idx, ratio ->
+                                if (idx == safePage && ratio > 0.1f) {
+                                    pageAspectRatio = ratio
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -370,7 +524,11 @@ fun PdfViewerContent(
                             value = session.renderThumbnail(idx, 200)
                         }
                         Surface(
-                            onClick = { onPageChanged(idx) },
+                            onClick = {
+                                panX = 0f
+                                panY = 0f
+                                onPageChanged(idx)
+                            },
                             shape = MaterialTheme.shapes.small,
                             border = BorderStroke(
                                 width = if (idx == currentPage) 2.dp else 1.dp,
@@ -424,6 +582,8 @@ fun PdfViewerContent(
                 Button(onClick = {
                     val target = pageInput.toIntOrNull()
                     if (target != null && target in 1..session.pageCount) {
+                        panX = 0f
+                        panY = 0f
                         onPageChanged(target - 1)
                     }
                     showJumpDialog = false
@@ -444,7 +604,8 @@ private fun PdfPageBitmapCard(
     pageIndex: Int,
     targetWidthPx: Int,
     zoomFactor: Float,
-    prefetchAdjacent: Boolean
+    prefetchAdjacent: Boolean,
+    onAspectRatioResolved: (Int, Float) -> Unit
 ) {
     val renderState by produceState<Pair<Boolean, Bitmap?>>(
         initialValue = false to null,
@@ -454,6 +615,9 @@ private fun PdfPageBitmapCard(
         session
     ) {
         val bmp = session.renderPage(pageIndex, targetWidthPx, zoomFactor)
+        if (bmp != null) {
+            onAspectRatioResolved(pageIndex, bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat())
+        }
         value = true to bmp
         if (bmp != null && prefetchAdjacent && pageIndex + 1 < session.pageCount) {
             session.renderPage(pageIndex + 1, targetWidthPx, 1f)

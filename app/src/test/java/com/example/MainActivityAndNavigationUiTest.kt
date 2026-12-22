@@ -126,7 +126,7 @@ class MainActivityAndNavigationUiTest {
             .performScrollToNode(hasTestTag("about_version_text"))
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("about_version_text").assertIsDisplayed()
-        composeRule.onNodeWithText("Documents Viewer v1.1.0 (build 2)").assertIsDisplayed()
+        composeRule.onNodeWithText("Documents Viewer v1.2.0 (build 3)").assertIsDisplayed()
 
         composeRule.onNodeWithTag("settings_list")
             .performScrollToNode(hasTestTag("support_kofi_button"))

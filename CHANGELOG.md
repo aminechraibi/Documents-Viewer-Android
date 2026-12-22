@@ -5,6 +5,15 @@ All notable changes to **Documents Viewer** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-22
+
+### Changed
+- **Unified Zoom, Pan & Scroll Across All Viewers**: Centralized zoom limits, focal-point pinch math, double-tap toggle, pan clamping, and shared `ZoomControlsBar` (zoom in/out, reset %, fit-to-width, fit-to-page) in `DocumentZoomController`.
+- **Controls Strictly Outside Zoomable Content**: Kept toolbars, page/slide navigation, spreadsheet tabs/pagers, and fullscreen exit controls pinned outside scrollable/zoomable viewports in PDF, DOCX, PPTX/ODP, XLSX/XLS/ODS, HTML/Markdown, EPUB, CSV/TSV, JSON/XML/YAML/TOML, and Text/Code viewers, with `.clipToBounds()` preventing overlap.
+- **No-Clip Office & Slide Rendering**: Fixed left/top clipping when zoomed in `docx_viewer.html` and `pptx_viewer.html` (flex `margin: auto` + scroll-ratio preservation on rotation/resize) and added pinned toolbar + sticky headers + JS zoom bridge in `sheet_viewer.html`.
+- **Smoother PDF Zoom & Rotation Persistence**: Separated 60fps `graphicsLayer` pinch scaling from deferred on-demand `PdfRenderer` re-rendering (raised safe zoom cap to `5.0x` while preserving `2400×3600` bitmap limits), added `rememberSaveable` zoom/pan/view persistence across screen rotation and fullscreen transitions, and prevented redundant PowerPoint speaker-notes reloads on zoom-only changes.
+- **Zoom Tests**: Added `ZoomControllerAndViewerTest` verifying focal-point zoom math, fit-to-width/fit-to-page in portrait and landscape, pan clamping, double-tap toggle, and Compose UI controls in both orientations.
+
 ## [1.1.0] - 2026-12-22
 
 ### Added

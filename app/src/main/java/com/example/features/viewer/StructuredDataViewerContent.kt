@@ -3,6 +3,8 @@ package com.example.features.viewer
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -32,12 +35,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -57,58 +64,89 @@ fun StructuredDataViewerContent(
     session: StructuredDataDocumentSession,
     searchQuery: String,
     fontScaleMultiplier: Float,
+    zoomFactor: Float = 1f,
+    onZoomChanged: (Float) -> Unit = {},
     onMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
-    var showTree by remember(session) { mutableStateOf(!session.isLargeFileMode && session.rootNodes.isNotEmpty()) }
-    var usePretty by remember(session) { mutableStateOf(session.prettySource != null) }
+    val limits = ZoomLimits.DATA_TABLE
+
+    var showTree by rememberSaveable(session.source.uriString) {
+        mutableStateOf(!session.isLargeFileMode && session.rootNodes.isNotEmpty())
+    }
+    var usePretty by rememberSaveable(session.source.uriString) {
+        mutableStateOf(session.prettySource != null)
+    }
+    var zoomScale by rememberSaveable { mutableFloatStateOf(ZoomMath.clampScale(zoomFactor, limits)) }
+
+    fun setZoom(next: Float) {
+        val clamped = ZoomMath.clampScale(next, limits)
+        zoomScale = clamped
+        onZoomChanged(clamped)
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
+        // Sub-toolbar strictly OUTSIDE zoomable viewport
         Surface(
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 1.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (session.rootNodes.isNotEmpty()) {
-                        FilterChip(
-                            selected = showTree,
-                            onClick = { showTree = true },
-                            label = { Text("Tree") },
-                            leadingIcon = { Icon(Icons.Filled.AccountTree, contentDescription = null) }
-                        )
-                    }
-                    FilterChip(
-                        selected = !showTree,
-                        onClick = { showTree = false },
-                        label = { Text(if (session.prettySource != null) "Formatted" else "Raw") },
-                        leadingIcon = { Icon(Icons.Filled.Code, contentDescription = null) }
-                    )
-                    if (!showTree && session.prettySource != null) {
-                        FilterChip(
-                            selected = !usePretty,
-                            onClick = { usePretty = !usePretty },
-                            label = { Text(if (usePretty) "Pretty" else "Compact") }
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = {
-                        val txt = if (usePretty && session.prettySource != null) session.prettySource!! else session.rawSource
-                        clipboard.setText(AnnotatedString(txt.take(256_000)))
-                        onMessage("Copied ${session.format.shortBadge} source")
-                    },
-                    modifier = Modifier.minimumInteractiveComponentSize()
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .widthIn(min = maxWidth)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(Icons.Filled.ContentCopy, contentDescription = "Copy source")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (session.rootNodes.isNotEmpty()) {
+                            FilterChip(
+                                selected = showTree,
+                                onClick = { showTree = true },
+                                label = { Text("Tree") },
+                                leadingIcon = { Icon(Icons.Filled.AccountTree, contentDescription = null) }
+                            )
+                        }
+                        FilterChip(
+                            selected = !showTree,
+                            onClick = { showTree = false },
+                            label = { Text(if (session.prettySource != null) "Formatted" else "Raw") },
+                            leadingIcon = { Icon(Icons.Filled.Code, contentDescription = null) }
+                        )
+                        if (!showTree && session.prettySource != null) {
+                            FilterChip(
+                                selected = !usePretty,
+                                onClick = { usePretty = !usePretty },
+                                label = { Text(if (usePretty) "Pretty" else "Compact") }
+                            )
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ZoomControlsBar(
+                            scale = zoomScale,
+                            limits = limits,
+                            activeMode = if (zoomScale == 1f) ZoomMode.FIT_WIDTH else ZoomMode.CUSTOM,
+                            onZoomOut = { setZoom(zoomScale - limits.step) },
+                            onZoomIn = { setZoom(zoomScale + limits.step) },
+                            onReset = { setZoom(1f) },
+                            onFitWidth = { setZoom(1f) }
+                        )
+                        IconButton(
+                            onClick = {
+                                val txt = if (usePretty && session.prettySource != null) session.prettySource!! else session.rawSource
+                                clipboard.setText(AnnotatedString(txt.take(256_000)))
+                                onMessage("Copied ${session.format.shortBadge} source")
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Filled.ContentCopy, contentDescription = "Copy source")
+                        }
+                    }
                 }
             }
         }
@@ -128,13 +166,27 @@ fun StructuredDataViewerContent(
         }
 
         if (showTree && session.rootNodes.isNotEmpty()) {
-            LazyStructuredTree(
-                roots = session.rootNodes,
-                searchQuery = searchQuery,
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-            )
+                    .clipToBounds()
+                    .focalZoomAndPan(
+                        scaleProvider = { zoomScale },
+                        panProvider = { Offset.Zero },
+                        limits = limits,
+                        allowVerticalPan = false,
+                        onTransformChange = { nextScale, _ -> zoomScale = nextScale },
+                        onTransformSettled = { settledScale, _ -> onZoomChanged(settledScale) }
+                    )
+            ) {
+                LazyStructuredTree(
+                    roots = session.rootNodes,
+                    searchQuery = searchQuery,
+                    zoomScale = zoomScale * fontScaleMultiplier,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         } else {
             val textToDisplay = if (usePretty && session.prettySource != null) session.prettySource!! else session.rawSource
             val highlightColor = MaterialTheme.colorScheme.tertiaryContainer
@@ -179,27 +231,42 @@ fun StructuredDataViewerContent(
                     )
                 }
             }
-            SelectionContainer {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .horizontalScroll(rememberScrollState())
-                        .padding(16.dp)
-                ) {
-                    if (highlightedPair.first != null) {
-                        Text(
-                            text = highlightedPair.first!!,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = (13 * fontScaleMultiplier).sp
-                        )
-                    } else {
-                        Text(
-                            text = textToDisplay,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = (13 * fontScaleMultiplier).sp
-                        )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clipToBounds()
+                    .focalZoomAndPan(
+                        scaleProvider = { zoomScale },
+                        panProvider = { Offset.Zero },
+                        limits = limits,
+                        allowVerticalPan = false,
+                        onTransformChange = { nextScale, _ -> zoomScale = nextScale },
+                        onTransformSettled = { settledScale, _ -> onZoomChanged(settledScale) }
+                    )
+            ) {
+                SelectionContainer {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .horizontalScroll(rememberScrollState())
+                            .padding(16.dp)
+                    ) {
+                        val effectiveSp = (13f * fontScaleMultiplier * zoomScale).coerceIn(8f, 34f).sp
+                        if (highlightedPair.first != null) {
+                            Text(
+                                text = highlightedPair.first!!,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = effectiveSp
+                            )
+                        } else {
+                            Text(
+                                text = textToDisplay,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = effectiveSp
+                            )
+                        }
                     }
                 }
             }
@@ -217,6 +284,7 @@ private data class FlattenedTreeRow(
 private fun LazyStructuredTree(
     roots: List<StructuredTreeNode>,
     searchQuery: String,
+    zoomScale: Float,
     modifier: Modifier = Modifier
 ) {
     val expandedState = remember { mutableStateMapOf<String, Boolean>().apply { put("0", true) } }
@@ -241,8 +309,12 @@ private fun LazyStructuredTree(
         mutableListOf<FlattenedTreeRow>().also { flatten(roots, "r", 0, it) }
     }
 
+    val keyFontSp = (14f * zoomScale).coerceIn(9f, 32f).sp
+    val valueFontSp = (12f * zoomScale).coerceIn(8f, 28f).sp
+    val indentStepDp = (16f * zoomScale).dp
+
     LazyColumn(
-        modifier = modifier,
+        modifier = modifier.horizontalScroll(rememberScrollState()),
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -251,11 +323,10 @@ private fun LazyStructuredTree(
             val isExpanded = expandedState[row.pathKey] == true
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
                     .clickable(enabled = hasChildren) {
                         expandedState[row.pathKey] = !isExpanded
                     }
-                    .padding(start = (row.depth * 16).dp, top = 6.dp, bottom = 6.dp, end = 8.dp),
+                    .padding(start = indentStepDp * row.depth, top = 6.dp, bottom = 6.dp, end = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (hasChildren) {
@@ -272,18 +343,17 @@ private fun LazyStructuredTree(
                     text = row.node.key,
                     fontFamily = JetBrainsMonoFontFamily,
                     fontWeight = FontWeight.SemiBold,
-                    style = MaterialTheme.typography.bodyMedium,
+                    fontSize = keyFontSp,
                     color = MaterialTheme.colorScheme.primary
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = row.node.valuePreview,
                     fontFamily = JetBrainsMonoFontFamily,
-                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = valueFontSp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
