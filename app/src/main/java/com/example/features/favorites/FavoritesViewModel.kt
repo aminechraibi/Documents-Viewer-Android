@@ -1,5 +1,6 @@
 package com.example.features.favorites
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -7,6 +8,7 @@ import com.example.AppContainer
 import com.example.core.database.DocumentLibraryRepository
 import com.example.core.model.FavoriteDocumentItem
 import com.example.core.model.SortOrder
+import com.example.core.storage.SafDocumentHelper
 import com.example.features.home.HomeCategoryFilter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -23,7 +25,8 @@ data class FavoritesUiState(
 )
 
 class FavoritesViewModel(
-    private val libraryRepository: DocumentLibraryRepository
+    private val libraryRepository: DocumentLibraryRepository,
+    private val safHelper: SafDocumentHelper
 ) : ViewModel() {
     private val searchQuery = MutableStateFlow("")
     private val selectedCategory = MutableStateFlow(HomeCategoryFilter.ALL)
@@ -79,10 +82,19 @@ class FavoritesViewModel(
         }
     }
 
+    fun persistReadPermission(uri: Uri) {
+        safHelper.tryTakePersistableReadPermission(uri, 0)
+        libraryRepository.refreshAccessGrants()
+    }
+
+    fun refreshAccessGrants() {
+        libraryRepository.refreshAccessGrants()
+    }
+
     class Factory(private val container: AppContainer) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return FavoritesViewModel(container.libraryRepository) as T
+            return FavoritesViewModel(container.libraryRepository, container.safHelper) as T
         }
     }
 }

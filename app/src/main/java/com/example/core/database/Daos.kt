@@ -64,6 +64,9 @@ interface FavoriteDocumentDao {
     @Query("SELECT EXISTS(SELECT 1 FROM favorite_documents WHERE uriString = :uriString)")
     fun observeIsFavorite(uriString: String): Flow<Boolean>
 
+    @Query("SELECT * FROM favorite_documents WHERE uriString = :uriString LIMIT 1")
+    suspend fun getByUri(uriString: String): FavoriteDocumentEntity?
+
     @Query("SELECT EXISTS(SELECT 1 FROM favorite_documents WHERE uriString = :uriString)")
     suspend fun isFavorite(uriString: String): Boolean
 
@@ -87,6 +90,9 @@ interface BookmarkDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: BookmarkEntity): Long
+
+    @Query("UPDATE bookmarks SET uriString = :newUri WHERE uriString = :oldUri")
+    suspend fun updateUri(oldUri: String, newUri: String)
 
     @Query("DELETE FROM bookmarks WHERE id = :id")
     suspend fun deleteById(id: Long)

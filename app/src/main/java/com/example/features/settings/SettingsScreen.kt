@@ -224,9 +224,16 @@ fun SettingsScreen(
                     HorizontalDivider()
                     SwitchSettingRow(
                         title = "Save recent documents history",
-                        subtitle = "Store only URI references & timestamps locally",
+                        subtitle = "Store references locally; copies only saved if you approve",
                         checked = prefs.historyEnabled,
                         onCheckedChange = viewModel::setHistoryEnabled
+                    )
+                    HorizontalDivider()
+                    SwitchSettingRow(
+                        title = "Ask to keep shared files locally",
+                        subtitle = "Prompt when opening temporary links from apps like WhatsApp",
+                        checked = prefs.askToSaveSharedCopy,
+                        onCheckedChange = viewModel::setAskToSaveSharedCopy
                     )
                 }
             }

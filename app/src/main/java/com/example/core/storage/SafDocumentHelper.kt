@@ -4,7 +4,9 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.documentfile.provider.DocumentFile
 import com.example.core.model.DocumentSource
 import com.example.core.model.FolderScannedDocument
@@ -15,6 +17,23 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.coroutines.coroutineContext
+
+class OpenDocumentWithInitialUriContract : ActivityResultContract<Uri?, Uri?>() {
+    override fun createIntent(context: Context, input: Uri?): Intent {
+        return Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            if (input != null && input.scheme == ContentResolver.SCHEME_CONTENT) {
+                putExtra(DocumentsContract.EXTRA_INITIAL_URI, input)
+            }
+        }
+    }
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? {
+        return if (resultCode == android.app.Activity.RESULT_OK) intent?.data else null
+    }
+}
 
 class SafDocumentHelper(
     private val context: Context,
@@ -99,6 +118,8 @@ class SafDocumentHelper(
             false
         } catch (_: UnsupportedOperationException) {
             false
+        } catch (_: IllegalArgumentException) {
+            false
         }
     }
 
@@ -109,8 +130,15 @@ class SafDocumentHelper(
             val file = File(path)
             return file.exists() && file.canRead()
         }
-        return try {
+        val afdReadable = try {
             context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+        } catch (_: Exception) {
+            false
+        }
+        if (afdReadable) return true
+        // Some virtual/cloud providers (e.g. Google Drive pipes) reject AFD but allow streaming reads.
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { true } ?: false
         } catch (_: Exception) {
             false
         }

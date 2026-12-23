@@ -70,11 +70,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.model.DocumentFormat
 import com.example.core.model.SortOrder
 import com.example.core.model.ViewMode
+import com.example.core.storage.OpenDocumentWithInitialUriContract
 import com.example.core.ui.DocumentGridCard
 import com.example.core.ui.DocumentItemRow
 import com.example.core.ui.EmptyStatePanel
@@ -102,13 +105,25 @@ fun HomeScreen(
 
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var infoTarget by remember { mutableStateOf<HomeDocInfoPreview?>(null) }
+    var pendingReauthorizeUri by remember { mutableStateOf<String?>(null) }
 
     val openDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
+        contract = OpenDocumentWithInitialUriContract()
     ) { uri ->
+        val staleUri = pendingReauthorizeUri
+        pendingReauthorizeUri = null
         if (uri != null) {
+            if (staleUri != null) {
+                viewModel.replaceStaleRecent(staleUri, uri)
+            } else {
+                viewModel.persistReadPermission(uri)
+            }
             onOpenUri(uri)
         }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshAccessGrants()
     }
 
     val openTreeLauncher = rememberLauncherForActivityResult(
@@ -202,7 +217,10 @@ fun HomeScreen(
         },
         floatingActionButton = {
             FloatingActionButton(
-                onClick = { openDocumentLauncher.launch(arrayOf("*/*")) },
+                onClick = {
+                    pendingReauthorizeUri = null
+                    openDocumentLauncher.launch(null)
+                },
                 shape = MaterialTheme.shapes.medium,
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -363,7 +381,10 @@ fun HomeScreen(
                     },
                     message = "Open a PDF, Office document, EPUB, CSV, Markdown, or source code file from your device offline.",
                     actionLabel = "Open Document",
-                    onAction = { openDocumentLauncher.launch(arrayOf("*/*")) },
+                    onAction = {
+                        pendingReauthorizeUri = null
+                        openDocumentLauncher.launch(null)
+                    },
                     actionTestTag = "empty_open_document_button"
                 )
             } else if (state.viewMode == ViewMode.LIST) {
@@ -393,7 +414,8 @@ fun HomeScreen(
                                     if (item.hasValidGrant) {
                                         onOpenUri(Uri.parse(item.uriString))
                                     } else {
-                                        openDocumentLauncher.launch(arrayOf("*/*"))
+                                        pendingReauthorizeUri = item.uriString
+                                        openDocumentLauncher.launch(runCatching { Uri.parse(item.uriString) }.getOrNull())
                                     }
                                 },
                                 onToggleFavorite = { viewModel.toggleFavorite(item) },
@@ -403,13 +425,20 @@ fun HomeScreen(
                                         format = item.format,
                                         sizeBytes = item.sizeBytes,
                                         mimeType = item.mimeType,
-                                        accessLabel = if (item.hasValidGrant) "Active read permission" else "Permission revoked"
+                                        accessLabel = if (item.hasValidGrant) {
+                                            "Active read permission"
+                                        } else {
+                                            "Temporary access expired — reopen to grant access"
+                                        }
                                     )
                                 },
                                 onShare = {
                                     shareOriginalDocument(context, item.uriString, item.mimeType, item.displayName)
                                 },
-                                onReauthorize = { openDocumentLauncher.launch(arrayOf("*/*")) },
+                                onReauthorize = {
+                                    pendingReauthorizeUri = item.uriString
+                                    openDocumentLauncher.launch(runCatching { Uri.parse(item.uriString) }.getOrNull())
+                                },
                                 onRemove = { viewModel.removeRecent(item.uriString) }
                             )
                         }
@@ -443,7 +472,8 @@ fun HomeScreen(
                                     if (item.hasValidGrant) {
                                         onOpenUri(Uri.parse(item.uriString))
                                     } else {
-                                        openDocumentLauncher.launch(arrayOf("*/*"))
+                                        pendingReauthorizeUri = item.uriString
+                                        openDocumentLauncher.launch(runCatching { Uri.parse(item.uriString) }.getOrNull())
                                     }
                                 },
                                 onToggleFavorite = { viewModel.toggleFavorite(item) }

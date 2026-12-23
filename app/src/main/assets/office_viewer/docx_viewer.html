@@ -72,6 +72,16 @@
       const statusEl = document.getElementById('status');
       const stageEl = document.getElementById('stage');
 
+      window.addEventListener('error', function (e) {
+        const msg = (e && e.message) ? e.message : 'Unexpected Word viewer error.';
+        try { window.OfficeBridge?.onError(msg); } catch (_) {}
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        const reason = e && e.reason;
+        const msg = (reason && reason.message) ? reason.message : String(reason || 'Unhandled Word viewer error.');
+        try { window.OfficeBridge?.onError(msg); } catch (_) {}
+      });
+
       function computeBaseFitZoom(firstPage) {
         const naturalW = firstPage.offsetWidth || 794;
         const naturalH = firstPage.offsetHeight || 1123;

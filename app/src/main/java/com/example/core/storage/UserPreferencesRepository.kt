@@ -28,6 +28,7 @@ class UserPreferencesRepository(private val context: Context) {
         val DEFAULT_SORT = stringPreferencesKey("default_sort")
         val DEFAULT_VIEW_MODE = stringPreferencesKey("default_view_mode")
         val HISTORY_ENABLED = booleanPreferencesKey("history_enabled")
+        val ASK_TO_SAVE_SHARED_COPY = booleanPreferencesKey("ask_to_save_shared_copy")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val USE_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
         val FONT_SCALE = floatPreferencesKey("font_scale")
@@ -63,6 +64,7 @@ class UserPreferencesRepository(private val context: Context) {
                 runCatching { ViewMode.valueOf(name) }.getOrNull()
             } ?: ViewMode.LIST,
             historyEnabled = prefs[Keys.HISTORY_ENABLED] ?: true,
+            askToSaveSharedCopy = prefs[Keys.ASK_TO_SAVE_SHARED_COPY] ?: true,
             themeMode = prefs[Keys.THEME_MODE]?.let { name ->
                 runCatching { ThemeMode.valueOf(name) }.getOrNull()
             } ?: ThemeMode.LIGHT,
@@ -102,6 +104,7 @@ class UserPreferencesRepository(private val context: Context) {
                 defaultSortOrder = prefs[Keys.DEFAULT_SORT]?.let { runCatching { SortOrder.valueOf(it) }.getOrNull() } ?: SortOrder.LAST_OPENED,
                 defaultViewMode = prefs[Keys.DEFAULT_VIEW_MODE]?.let { runCatching { ViewMode.valueOf(it) }.getOrNull() } ?: ViewMode.LIST,
                 historyEnabled = prefs[Keys.HISTORY_ENABLED] ?: true,
+                askToSaveSharedCopy = prefs[Keys.ASK_TO_SAVE_SHARED_COPY] ?: true,
                 themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.LIGHT,
                 useDynamicColor = prefs[Keys.USE_DYNAMIC_COLOR] ?: false,
                 fontScaleMultiplier = prefs[Keys.FONT_SCALE] ?: 1.0f,
@@ -129,6 +132,7 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.DEFAULT_SORT] = updated.defaultSortOrder.name
             prefs[Keys.DEFAULT_VIEW_MODE] = updated.defaultViewMode.name
             prefs[Keys.HISTORY_ENABLED] = updated.historyEnabled
+            prefs[Keys.ASK_TO_SAVE_SHARED_COPY] = updated.askToSaveSharedCopy
             prefs[Keys.THEME_MODE] = updated.themeMode.name
             prefs[Keys.USE_DYNAMIC_COLOR] = updated.useDynamicColor
             prefs[Keys.FONT_SCALE] = updated.fontScaleMultiplier

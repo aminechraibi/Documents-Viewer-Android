@@ -2,7 +2,6 @@ package com.example.features.favorites
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,10 +43,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.model.FavoriteDocumentItem
 import com.example.core.model.SortOrder
+import com.example.core.storage.OpenDocumentWithInitialUriContract
 import com.example.core.ui.DocumentItemRow
 import com.example.core.ui.EmptyStatePanel
 import com.example.core.ui.formatReadableFileSize
@@ -67,11 +69,16 @@ fun FavoritesScreen(
     var infoTarget by remember { mutableStateOf<FavoriteDocumentItem?>(null) }
 
     val reauthorizeLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
+        contract = OpenDocumentWithInitialUriContract()
     ) { uri ->
         if (uri != null) {
+            viewModel.persistReadPermission(uri)
             onOpenUri(uri)
         }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshAccessGrants()
     }
 
     Scaffold(
@@ -189,7 +196,7 @@ fun FavoritesScreen(
                                 if (item.hasValidGrant) {
                                     onOpenUri(Uri.parse(item.uriString))
                                 } else {
-                                    reauthorizeLauncher.launch(arrayOf("*/*"))
+                                    reauthorizeLauncher.launch(runCatching { Uri.parse(item.uriString) }.getOrNull())
                                 }
                             },
                             onToggleFavorite = { viewModel.removeFavorite(item.uriString) },
@@ -197,7 +204,9 @@ fun FavoritesScreen(
                             onShare = {
                                 shareOriginalDocument(context, item.uriString, item.mimeType, item.displayName)
                             },
-                            onReauthorize = { reauthorizeLauncher.launch(arrayOf("*/*")) },
+                            onReauthorize = {
+                                reauthorizeLauncher.launch(runCatching { Uri.parse(item.uriString) }.getOrNull())
+                            },
                             onRemove = { viewModel.removeFavorite(item.uriString) }
                         )
                     }

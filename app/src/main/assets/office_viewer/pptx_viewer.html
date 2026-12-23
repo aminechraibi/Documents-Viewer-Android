@@ -103,6 +103,16 @@
       const statusEl = document.getElementById('status');
       let parsedDeck = null;
 
+      window.addEventListener('error', function (e) {
+        const msg = (e && e.message) ? e.message : 'Unexpected presentation viewer error.';
+        try { window.OfficeBridge?.onError(msg); } catch (_) {}
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        const reason = e && e.reason;
+        const msg = (reason && reason.message) ? reason.message : String(reason || 'Unhandled presentation viewer error.');
+        try { window.OfficeBridge?.onError(msg); } catch (_) {}
+      });
+
       const ALLOWED_TAGS = new Set(['P', 'SPAN', 'BR', 'B', 'I', 'U', 'S', 'STRONG', 'EM', 'UL', 'OL', 'LI', 'DIV', 'SUB', 'SUP']);
       const ALLOWED_STYLE_PROPS = new Set([
         'color', 'background-color', 'font-size', 'font-family', 'font-weight',

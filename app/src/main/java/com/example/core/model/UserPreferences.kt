@@ -35,6 +35,7 @@ data class UserPreferences(
     val defaultSortOrder: SortOrder = SortOrder.LAST_OPENED,
     val defaultViewMode: ViewMode = ViewMode.LIST,
     val historyEnabled: Boolean = true,
+    val askToSaveSharedCopy: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.LIGHT,
     val useDynamicColor: Boolean = false,
     val fontScaleMultiplier: Float = 1.0f,

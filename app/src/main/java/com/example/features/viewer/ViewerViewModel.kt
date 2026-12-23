@@ -1,6 +1,7 @@
 package com.example.features.viewer
 
 import android.app.Application
+import android.content.ContentResolver
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -19,6 +20,7 @@ import com.example.core.rendering.SpeakerNotesResult
 import com.example.core.rendering.UnsupportedDocumentSession
 import com.example.core.security.UriSecurityValidator
 import com.example.core.storage.InsufficientStorageException
+import com.example.core.storage.LocalCopyManager
 import com.example.core.storage.SafDocumentHelper
 import com.example.core.storage.UserPreferencesRepository
 import kotlinx.coroutines.CancellationException
@@ -54,7 +56,10 @@ data class ViewerUiState(
     val speakerNotesResult: SpeakerNotesResult? = null,
     val isLoadingNotes: Boolean = false,
     val preferences: UserPreferences = UserPreferences(),
-    val snackbarMessage: String? = null
+    val snackbarMessage: String? = null,
+    val canSaveLocalCopy: Boolean = false,
+    val showSaveLocalCopyPrompt: Boolean = false,
+    val isSavingLocalCopy: Boolean = false
 )
 
 class ViewerViewModel(
@@ -63,7 +68,8 @@ class ViewerViewModel(
     private val safHelper: SafDocumentHelper,
     private val rendererRegistry: RendererRegistry,
     private val libraryRepository: DocumentLibraryRepository,
-    private val preferencesRepository: UserPreferencesRepository
+    private val preferencesRepository: UserPreferencesRepository,
+    private val localCopyManager: LocalCopyManager? = null
 ) : ViewModel() {
 
     private val contentState = MutableStateFlow<ViewerContentState>(ViewerContentState.Loading("Document"))
@@ -77,8 +83,12 @@ class ViewerViewModel(
     private val speakerNotesResult = MutableStateFlow<SpeakerNotesResult?>(null)
     private val isLoadingNotes = MutableStateFlow(false)
     private val snackbarMessage = MutableStateFlow<String?>(null)
+    private val canSaveLocalCopy = MutableStateFlow(false)
+    private val showSaveLocalCopyPrompt = MutableStateFlow(false)
+    private val isSavingLocalCopy = MutableStateFlow(false)
 
     private var activeSession: DocumentSession? = null
+    private var activeLibraryUri: String? = null
     private var openJob: Job? = null
     private var notesJob: Job? = null
     private var observersJob: Job? = null
@@ -102,7 +112,15 @@ class ViewerViewModel(
         NotesFlags(enabled, fontSp, res, loading)
     }
 
-    val uiState: StateFlow<ViewerUiState> = combine(
+    private val localCopyFlagsFlow = combine(
+        canSaveLocalCopy,
+        showSaveLocalCopyPrompt,
+        isSavingLocalCopy
+    ) { canSave, showPrompt, saving ->
+        LocalCopyFlags(canSave, showPrompt, saving)
+    }
+
+    private val baseStateFlow = combine(
         contentState,
         readingPosition,
         viewFlagsFlow,
@@ -122,6 +140,17 @@ class ViewerViewModel(
             isLoadingNotes = notes.isLoading,
             preferences = prefs,
             snackbarMessage = flags.snackbarMessage
+        )
+    }
+
+    val uiState: StateFlow<ViewerUiState> = combine(
+        baseStateFlow,
+        localCopyFlagsFlow
+    ) { base, copyFlags ->
+        base.copy(
+            canSaveLocalCopy = copyFlags.canSave,
+            showSaveLocalCopyPrompt = copyFlags.showPrompt,
+            isSavingLocalCopy = copyFlags.isSaving
         )
     }.stateIn(
         scope = viewModelScope,
@@ -146,6 +175,10 @@ class ViewerViewModel(
 
         contentState.value = ViewerContentState.Loading(uri!!.lastPathSegment?.substringAfterLast('/') ?: "Document")
         speakerNotesResult.value = null
+        activeLibraryUri = null
+        canSaveLocalCopy.value = false
+        showSaveLocalCopyPrompt.value = false
+        isSavingLocalCopy.value = false
 
         openJob = viewModelScope.launch {
             try {
@@ -156,8 +189,8 @@ class ViewerViewModel(
                 val source = safHelper.resolveDocumentSource(uri, intentFlags)
                 if (source == null) {
                     contentState.value = ViewerContentState.Error(
-                        title = "Permission revoked or unreadable",
-                        message = "This document can no longer be read. Please open or reauthorize it from your device picker.",
+                        title = "Document access expired",
+                        message = "This document link is no longer readable (for example after a temporary 'Open with' or cloud link expired). Reopen it from your device picker to restore access.",
                         isPermissionError = true
                     )
                     return@launch
@@ -201,7 +234,16 @@ class ViewerViewModel(
                 }
 
                 activeSession = session
+                activeLibraryUri = source.uriString
                 contentState.value = ViewerContentState.Ready(session)
+
+                val isTemporarySharedContent =
+                    uri.scheme == ContentResolver.SCHEME_CONTENT &&
+                        !source.isPersistable &&
+                        localCopyManager != null &&
+                        !localCopyManager.isSavedCopyUri(source.uriString)
+                canSaveLocalCopy.value = isTemporarySharedContent
+                showSaveLocalCopyPrompt.value = isTemporarySharedContent && prefs.askToSaveSharedCopy
 
                 libraryRepository.recordOpenedDocument(
                     source = source,
@@ -209,18 +251,7 @@ class ViewerViewModel(
                     saveToHistory = prefs.historyEnabled
                 )
 
-                observersJob = launch {
-                    launch {
-                        libraryRepository.observeIsFavorite(source.uriString).collectLatest {
-                            isFavorite.value = it
-                        }
-                    }
-                    launch {
-                        libraryRepository.observeBookmarks(source.uriString).collectLatest {
-                            bookmarks.value = it
-                        }
-                    }
-                }
+                startLibraryObservers(source.uriString)
 
                 if (session is OfficeDocumentSession && notesOn) {
                     loadNotesForSlide(session, initialPos.pageIndex)
@@ -254,12 +285,13 @@ class ViewerViewModel(
 
     fun updatePosition(transform: (ReadingPosition) -> ReadingPosition) {
         val session = activeSession ?: return
+        val targetUri = activeLibraryUri ?: session.source.uriString
         val previous = readingPosition.value
         val updated = transform(previous)
         if (updated == previous) return
         readingPosition.value = updated
         viewModelScope.launch {
-            libraryRepository.updateReadingPosition(session.source.uriString, updated)
+            libraryRepository.updateReadingPosition(targetUri, updated)
         }
         if (session is OfficeDocumentSession && speakerNotesEnabled.value && updated.pageIndex != previous.pageIndex) {
             loadNotesForSlide(session, updated.pageIndex)
@@ -268,12 +300,13 @@ class ViewerViewModel(
 
     fun toggleSpeakerNotes() {
         val session = activeSession as? OfficeDocumentSession ?: return
+        val targetUri = activeLibraryUri ?: session.source.uriString
         val newValue = !speakerNotesEnabled.value
         speakerNotesEnabled.value = newValue
         val updatedPos = readingPosition.value.copy(speakerNotesEnabled = newValue)
         readingPosition.value = updatedPos
         viewModelScope.launch {
-            libraryRepository.updateReadingPosition(session.source.uriString, updatedPos)
+            libraryRepository.updateReadingPosition(targetUri, updatedPos)
         }
         if (newValue) {
             loadNotesForSlide(session, updatedPos.pageIndex)
@@ -316,18 +349,82 @@ class ViewerViewModel(
 
     fun toggleFavorite() {
         val session = activeSession ?: return
+        val targetUri = activeLibraryUri ?: session.source.uriString
         viewModelScope.launch {
-            val nowFav = libraryRepository.toggleFavorite(session.source, session.format)
+            val nowFav = libraryRepository.toggleFavorite(session.source, session.format, overrideUri = targetUri)
             snackbarMessage.value = if (nowFav) "Added to favorites" else "Removed from favorites"
         }
     }
 
     fun addBookmark(label: String) {
         val session = activeSession ?: return
+        val targetUri = activeLibraryUri ?: session.source.uriString
         val pos = readingPosition.value
         viewModelScope.launch {
-            libraryRepository.addBookmark(session.source.uriString, label, pos)
+            libraryRepository.addBookmark(targetUri, label, pos)
             snackbarMessage.value = "Bookmark saved"
+        }
+    }
+
+    fun confirmSaveLocalCopy() {
+        val session = activeSession ?: return
+        val manager = localCopyManager ?: return
+        if (isSavingLocalCopy.value) return
+        val oldUri = activeLibraryUri ?: session.source.uriString
+        val sourceUri = runCatching { Uri.parse(session.source.uriString) }.getOrNull() ?: return
+
+        showSaveLocalCopyPrompt.value = false
+        isSavingLocalCopy.value = true
+        viewModelScope.launch {
+            try {
+                val savedFile = manager.saveCopy(
+                    sourceUri = sourceUri,
+                    displayName = session.source.displayName,
+                    expectedSizeBytes = session.source.sizeBytes
+                )
+                val savedUriString = Uri.fromFile(savedFile).toString()
+                libraryRepository.migrateUriToLocalCopy(
+                    oldUriString = oldUri,
+                    newLocalUriString = savedUriString,
+                    source = session.source,
+                    format = session.format,
+                    position = readingPosition.value,
+                    savedSizeBytes = savedFile.length()
+                )
+                activeLibraryUri = savedUriString
+                canSaveLocalCopy.value = false
+                startLibraryObservers(savedUriString)
+                snackbarMessage.value = "Local copy saved for offline access."
+            } catch (e: Exception) {
+                snackbarMessage.value = e.message ?: "Unable to save a local copy."
+            } finally {
+                isSavingLocalCopy.value = false
+            }
+        }
+    }
+
+    fun dismissSaveLocalCopyPrompt(dontAskAgain: Boolean = false) {
+        showSaveLocalCopyPrompt.value = false
+        if (dontAskAgain) {
+            viewModelScope.launch {
+                preferencesRepository.update { it.copy(askToSaveSharedCopy = false) }
+            }
+        }
+    }
+
+    private fun startLibraryObservers(uriString: String) {
+        observersJob?.cancel()
+        observersJob = viewModelScope.launch {
+            launch {
+                libraryRepository.observeIsFavorite(uriString).collectLatest {
+                    isFavorite.value = it
+                }
+            }
+            launch {
+                libraryRepository.observeBookmarks(uriString).collectLatest {
+                    bookmarks.value = it
+                }
+            }
         }
     }
 
@@ -380,6 +477,12 @@ class ViewerViewModel(
         val isLoading: Boolean
     )
 
+    private data class LocalCopyFlags(
+        val canSave: Boolean,
+        val showPrompt: Boolean,
+        val isSaving: Boolean
+    )
+
     class Factory(
         private val application: Application,
         private val container: AppContainer
@@ -392,7 +495,8 @@ class ViewerViewModel(
                 safHelper = container.safHelper,
                 rendererRegistry = container.rendererRegistry,
                 libraryRepository = container.libraryRepository,
-                preferencesRepository = container.preferencesRepository
+                preferencesRepository = container.preferencesRepository,
+                localCopyManager = container.localCopyManager
             ) as T
         }
     }

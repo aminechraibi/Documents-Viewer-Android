@@ -265,13 +265,13 @@ fun DocumentItemRow(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Filled.WarningAmber,
-                            contentDescription = "Access revoked",
+                            contentDescription = "Access expired",
                             tint = BadgePptOrange,
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "Permission revoked — tap to reauthorize",
+                            text = "Access expired — tap to reopen",
                             style = MaterialTheme.typography.labelSmall,
                             color = BadgePptOrange
                         )
@@ -321,7 +321,7 @@ fun DocumentItemRow(
                         )
                     } else if (onReauthorize != null) {
                         DropdownMenuItem(
-                            text = { Text("Reauthorize access") },
+                            text = { Text("Reopen & grant access") },
                             leadingIcon = { Icon(Icons.Filled.FolderOpen, contentDescription = null) },
                             onClick = {
                                 menuExpanded = false
@@ -398,7 +398,7 @@ fun DocumentGridCard(
             if (!hasValidGrant) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Access revoked",
+                    text = "Access expired",
                     style = MaterialTheme.typography.labelSmall,
                     color = BadgePptOrange
                 )

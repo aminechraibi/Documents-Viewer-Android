@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.BrightnessHigh
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Info
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -311,6 +313,17 @@ fun ViewerScreen(
                                             onClick = {
                                                 overflowExpanded = false
                                                 printPdfDocument(context, readySession.source.uriString, readySession.source.displayName)
+                                            }
+                                        )
+                                    }
+                                    if (state.canSaveLocalCopy) {
+                                        DropdownMenuItem(
+                                            text = { Text(if (state.isSavingLocalCopy) "Saving local copy…" else "Save local copy") },
+                                            leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
+                                            enabled = !state.isSavingLocalCopy,
+                                            onClick = {
+                                                overflowExpanded = false
+                                                viewModel.confirmSaveLocalCopy()
                                             }
                                         )
                                     }
@@ -595,6 +608,54 @@ fun ViewerScreen(
                 }
             }
         }
+    }
+
+    if (state.showSaveLocalCopyPrompt && readySession != null) {
+        var dontAskAgain by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissSaveLocalCopyPrompt(dontAskAgain) },
+            shape = MaterialTheme.shapes.large,
+            icon = { Icon(Icons.Filled.Download, contentDescription = null) },
+            title = { Text("Keep a local copy?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "\"${readySession.source.displayName}\" was opened from a temporary link (such as WhatsApp or another app) that Android may expire. Save a private copy inside this app so you can reopen it later?",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Checkbox(
+                            checked = dontAskAgain,
+                            onCheckedChange = { dontAskAgain = it },
+                            modifier = Modifier.testTag("save_local_copy_dont_ask")
+                        )
+                        Text(
+                            text = "Don't ask again",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.confirmSaveLocalCopy() },
+                    modifier = Modifier.testTag("save_local_copy_confirm")
+                ) {
+                    Text("Keep copy")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { viewModel.dismissSaveLocalCopyPrompt(dontAskAgain) },
+                    modifier = Modifier.testTag("save_local_copy_dismiss")
+                ) {
+                    Text("Not now")
+                }
+            }
+        )
     }
 }
 

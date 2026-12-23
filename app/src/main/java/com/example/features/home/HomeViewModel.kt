@@ -190,6 +190,22 @@ class HomeViewModel(
         }
     }
 
+    fun persistReadPermission(uri: Uri) {
+        safHelper.tryTakePersistableReadPermission(uri, 0)
+        libraryRepository.refreshAccessGrants()
+    }
+
+    fun refreshAccessGrants() {
+        libraryRepository.refreshAccessGrants()
+    }
+
+    fun replaceStaleRecent(oldUriString: String, newUri: Uri) {
+        safHelper.tryTakePersistableReadPermission(newUri, 0)
+        viewModelScope.launch {
+            libraryRepository.replaceStaleRecentUri(oldUriString, newUri.toString())
+        }
+    }
+
     fun addAuthorizedFolder(treeUri: Uri) {
         safHelper.tryTakePersistableReadPermission(treeUri)
         val name = safHelper.getTreeDisplayName(treeUri)

@@ -7,9 +7,11 @@ import com.example.core.model.DocumentSource
 import com.example.core.model.FavoriteDocumentItem
 import com.example.core.model.ReadingPosition
 import com.example.core.model.RecentDocumentItem
+import com.example.core.storage.LocalCopyManager
 import com.example.core.storage.SafDocumentHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -24,17 +26,25 @@ data class LibraryBackupData(
 
 class DocumentLibraryRepository(
     private val database: AppDatabase,
-    private val safHelper: SafDocumentHelper
+    private val safHelper: SafDocumentHelper,
+    private val localCopyManager: LocalCopyManager? = null
 ) {
     private val recentDao = database.recentDocumentDao()
     private val favoriteDao = database.favoriteDocumentDao()
     private val bookmarkDao = database.bookmarkDao()
     private val folderDao = database.authorizedFolderDao()
 
+    private val grantRefreshTick = MutableStateFlow(0)
+
+    fun refreshAccessGrants() {
+        grantRefreshTick.value++
+    }
+
     val recentDocumentsFlow: Flow<List<RecentDocumentItem>> = combine(
         recentDao.observeAll(),
-        favoriteDao.observeAll()
-    ) { recents, favorites ->
+        favoriteDao.observeAll(),
+        grantRefreshTick
+    ) { recents, favorites, _ ->
         val favUris = favorites.mapTo(hashSetOf()) { it.uriString }
         recents.map { entity ->
             RecentDocumentItem(
@@ -59,20 +69,22 @@ class DocumentLibraryRepository(
         }
     }.flowOn(Dispatchers.IO)
 
-    val favoriteDocumentsFlow: Flow<List<FavoriteDocumentItem>> =
-        favoriteDao.observeAll().map { entities ->
-            entities.map { entity ->
-                FavoriteDocumentItem(
-                    uriString = entity.uriString,
-                    displayName = entity.displayName,
-                    mimeType = entity.mimeType,
-                    format = DocumentFormat.fromId(entity.formatId),
-                    sizeBytes = entity.sizeBytes,
-                    addedMillis = entity.addedMillis,
-                    hasValidGrant = safHelper.hasReadAccess(entity.uriString)
-                )
-            }
-        }.flowOn(Dispatchers.IO)
+    val favoriteDocumentsFlow: Flow<List<FavoriteDocumentItem>> = combine(
+        favoriteDao.observeAll(),
+        grantRefreshTick
+    ) { entities, _ ->
+        entities.map { entity ->
+            FavoriteDocumentItem(
+                uriString = entity.uriString,
+                displayName = entity.displayName,
+                mimeType = entity.mimeType,
+                format = DocumentFormat.fromId(entity.formatId),
+                sizeBytes = entity.sizeBytes,
+                addedMillis = entity.addedMillis,
+                hasValidGrant = safHelper.hasReadAccess(entity.uriString)
+            )
+        }
+    }.flowOn(Dispatchers.IO)
 
     val authorizedFoldersFlow: Flow<List<AuthorizedFolderItem>> =
         folderDao.observeAll().map { entities ->
@@ -147,6 +159,7 @@ class DocumentLibraryRepository(
                 speakerNotesEnabled = existing?.speakerNotesEnabled ?: false
             )
         )
+        grantRefreshTick.value++
     }
 
     suspend fun updateReadingPosition(uriString: String, position: ReadingPosition) {
@@ -163,15 +176,17 @@ class DocumentLibraryRepository(
         )
     }
 
-    suspend fun toggleFavorite(source: DocumentSource, format: DocumentFormat): Boolean {
-        val currentlyFav = favoriteDao.isFavorite(source.uriString)
+    suspend fun toggleFavorite(source: DocumentSource, format: DocumentFormat, overrideUri: String? = null): Boolean {
+        val targetUri = overrideUri ?: source.uriString
+        val currentlyFav = favoriteDao.isFavorite(targetUri)
         if (currentlyFav) {
-            favoriteDao.deleteByUri(source.uriString)
+            favoriteDao.deleteByUri(targetUri)
+            deleteSavedCopyIfUnreferenced(targetUri)
             return false
         } else {
             favoriteDao.upsert(
                 FavoriteDocumentEntity(
-                    uriString = source.uriString,
+                    uriString = targetUri,
                     displayName = source.displayName,
                     mimeType = source.mimeType,
                     formatId = format.id,
@@ -197,15 +212,76 @@ class DocumentLibraryRepository(
             )
         } else {
             favoriteDao.deleteByUri(uriString)
+            deleteSavedCopyIfUnreferenced(uriString)
         }
     }
 
     suspend fun removeFavorite(uriString: String) {
         favoriteDao.deleteByUri(uriString)
+        deleteSavedCopyIfUnreferenced(uriString)
     }
 
     suspend fun removeRecent(uriString: String) {
         recentDao.deleteByUri(uriString)
+        deleteSavedCopyIfUnreferenced(uriString)
+    }
+
+    suspend fun replaceStaleRecentUri(oldUriString: String, newUriString: String) {
+        if (oldUriString != newUriString) {
+            recentDao.deleteByUri(oldUriString)
+            deleteSavedCopyIfUnreferenced(oldUriString)
+        }
+        grantRefreshTick.value++
+    }
+
+    suspend fun migrateUriToLocalCopy(
+        oldUriString: String,
+        newLocalUriString: String,
+        source: DocumentSource,
+        format: DocumentFormat,
+        position: ReadingPosition,
+        savedSizeBytes: Long
+    ) {
+        database.withTransaction {
+            val existingRecent = recentDao.getByUri(oldUriString)
+            recentDao.upsert(
+                RecentDocumentEntity(
+                    uriString = newLocalUriString,
+                    displayName = source.displayName,
+                    mimeType = source.mimeType,
+                    formatId = format.id,
+                    sizeBytes = savedSizeBytes,
+                    lastOpenedMillis = System.currentTimeMillis(),
+                    pageIndex = existingRecent?.pageIndex ?: position.pageIndex,
+                    scrollOffset = existingRecent?.scrollOffset ?: position.scrollOffset,
+                    lineNumber = existingRecent?.lineNumber ?: position.lineNumber,
+                    sheetIndex = existingRecent?.sheetIndex ?: position.sheetIndex,
+                    locatorJson = existingRecent?.locatorJson ?: position.locatorJson,
+                    zoomFactor = existingRecent?.zoomFactor ?: position.zoomFactor,
+                    speakerNotesEnabled = existingRecent?.speakerNotesEnabled ?: position.speakerNotesEnabled
+                )
+            )
+            if (oldUriString != newLocalUriString) {
+                recentDao.deleteByUri(oldUriString)
+                val existingFav = favoriteDao.getByUri(oldUriString)
+                if (existingFav != null) {
+                    favoriteDao.upsert(existingFav.copy(uriString = newLocalUriString, sizeBytes = savedSizeBytes))
+                    favoriteDao.deleteByUri(oldUriString)
+                }
+                bookmarkDao.updateUri(oldUriString, newLocalUriString)
+            }
+        }
+        grantRefreshTick.value++
+    }
+
+    private suspend fun deleteSavedCopyIfUnreferenced(uriString: String) {
+        val manager = localCopyManager ?: return
+        if (!manager.isSavedCopyUri(uriString)) return
+        val stillInRecents = recentDao.getByUri(uriString) != null
+        val stillInFavorites = favoriteDao.isFavorite(uriString)
+        if (!stillInRecents && !stillInFavorites) {
+            manager.deleteIfSavedCopy(uriString)
+        }
     }
 
     suspend fun addBookmark(uriString: String, label: String, position: ReadingPosition) {
@@ -246,7 +322,9 @@ class DocumentLibraryRepository(
     }
 
     suspend fun clearHistory() {
+        val recents = recentDao.getAll()
         recentDao.clearAll()
+        recents.forEach { deleteSavedCopyIfUnreferenced(it.uriString) }
     }
 
     suspend fun clearBookmarks() {
@@ -260,6 +338,7 @@ class DocumentLibraryRepository(
             bookmarkDao.clearAll()
             folderDao.clearAll()
         }
+        localCopyManager?.clearAllSavedCopies()
     }
 
     suspend fun exportAllEntities(): LibraryBackupData {

@@ -1,14 +1,19 @@
 package com.example.features.viewer
 
 import android.annotation.SuppressLint
+import android.graphics.Color as AndroidColor
+import android.view.ViewGroup
+import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.annotation.Keep
+import com.example.DocumentsViewerApplication
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -736,9 +741,12 @@ private fun SandboxedOfficePackageWebView(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val diagnosticLogger = remember(context) {
+        (context.applicationContext as? DocumentsViewerApplication)?.container?.diagnosticLogger
+    }
     val sessionToken = remember(payload.tempFile.absolutePath) { UUID.randomUUID().toString() }
-    var isLoading by remember(payload) { mutableStateOf(true) }
-    var errorMessage by remember(payload) { mutableStateOf<String?>(null) }
+    var isLoading by remember(sessionToken) { mutableStateOf(true) }
+    var errorMessage by remember(sessionToken) { mutableStateOf<String?>(null) }
 
     val assetLoader = remember(payload.tempFile.absolutePath, sessionToken) {
         WebViewAssetLoader.Builder()
@@ -754,12 +762,12 @@ private fun SandboxedOfficePackageWebView(
             "?token=$sessionToken&theme=${if (darkTheme) "dark" else "light"}&slide=$currentSlideIndex&scale=$zoomScale"
     }
 
-    var lastSlideIndex by remember(payload) { mutableIntStateOf(currentSlideIndex) }
-    var lastTheme by remember(payload) { mutableStateOf(darkTheme) }
-    var lastZoom by remember(payload) { mutableFloatStateOf(zoomScale) }
-    var lastZoomCommandSeq by remember(payload) { mutableIntStateOf(zoomCommandSeq) }
-    var lastSearch by remember(payload) { mutableStateOf(searchQuery) }
-    var loadedOnce by remember(payload) { mutableStateOf(false) }
+    var lastSlideIndex by remember(sessionToken) { mutableIntStateOf(currentSlideIndex) }
+    var lastTheme by remember(sessionToken) { mutableStateOf(darkTheme) }
+    var lastZoom by remember(sessionToken) { mutableFloatStateOf(zoomScale) }
+    var lastZoomCommandSeq by remember(sessionToken) { mutableIntStateOf(zoomCommandSeq) }
+    var lastSearch by remember(sessionToken) { mutableStateOf(searchQuery) }
+    var loadedOnce by remember(sessionToken) { mutableStateOf(false) }
 
     androidx.compose.runtime.key(sessionToken) {
         Box(modifier = modifier) {
@@ -767,6 +775,11 @@ private fun SandboxedOfficePackageWebView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
                     WebView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        setBackgroundColor(if (darkTheme) AndroidColor.rgb(15, 23, 42) else AndroidColor.WHITE)
                         settings.apply {
                             javaScriptEnabled = true
                             allowFileAccess = false
@@ -780,7 +793,8 @@ private fun SandboxedOfficePackageWebView(
                             builtInZoomControls = true
                             displayZoomControls = false
                             useWideViewPort = true
-                            loadWithOverviewMode = true
+                            // HTML viewers declare viewport width=device-width and manage fit-to-width/page scaling.
+                            loadWithOverviewMode = false
                         }
                         addJavascriptInterface(
                             OfficeViewerBridge(
@@ -791,6 +805,10 @@ private fun SandboxedOfficePackageWebView(
                                     }
                                 },
                                 onErrorCallback = { msg ->
+                                    diagnosticLogger?.logError(
+                                        "OfficeWebView",
+                                        "${payload.viewerAssetName}: $msg"
+                                    )
                                     post {
                                         isLoading = false
                                         errorMessage = msg
@@ -799,6 +817,17 @@ private fun SandboxedOfficePackageWebView(
                             ),
                             "OfficeBridge"
                         )
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                                if (consoleMessage?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                                    diagnosticLogger?.logError(
+                                        "OfficeWebViewConsole",
+                                        "${payload.viewerAssetName}:${consoleMessage.lineNumber()}: ${consoleMessage.message()}"
+                                    )
+                                }
+                                return super.onConsoleMessage(consoleMessage)
+                            }
+                        }
                         webViewClient = object : WebViewClient() {
                             override fun shouldInterceptRequest(
                                 view: WebView?,
@@ -815,15 +844,29 @@ private fun SandboxedOfficePackageWebView(
                                 return blockedResponse()
                             }
 
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                view?.postDelayed({
+                                    if (view.isAttachedToWindow && !loadedOnce && errorMessage == null) {
+                                        val msg = "Timed out initializing offline viewer for ${payload.viewerAssetName}."
+                                        diagnosticLogger?.logWarn("OfficeWebView", msg)
+                                        isLoading = false
+                                        errorMessage = "Unable to finish rendering this document offline. Reopen the file or check Diagnostics."
+                                    }
+                                }, 8000L)
+                            }
+
                             override fun onReceivedError(
                                 view: WebView?,
                                 request: WebResourceRequest?,
                                 error: WebResourceError?
                             ) {
                                 if (request?.isForMainFrame == true) {
-                                    isLoading = false
-                                    errorMessage = error?.description?.toString()?.takeIf { it.isNotBlank() }
+                                    val msg = error?.description?.toString()?.takeIf { it.isNotBlank() }
                                         ?: "Unable to initialize offline viewer."
+                                    diagnosticLogger?.logError("OfficeWebView", "${payload.viewerAssetName}: $msg")
+                                    isLoading = false
+                                    errorMessage = msg
                                 }
                             }
 
@@ -834,6 +877,8 @@ private fun SandboxedOfficePackageWebView(
                             ) {
                                 val urlPath = request?.url?.encodedPath.orEmpty()
                                 if (request?.isForMainFrame == true || urlPath.startsWith("/doc/") || urlPath.endsWith(".js")) {
+                                    val msg = "Offline document asset error (${errorResponse?.statusCode ?: 500}) at $urlPath."
+                                    diagnosticLogger?.logError("OfficeWebView", msg)
                                     isLoading = false
                                     errorMessage = "Offline document asset error (${errorResponse?.statusCode ?: 500})."
                                 }
@@ -843,6 +888,7 @@ private fun SandboxedOfficePackageWebView(
                                 view: WebView?,
                                 detail: RenderProcessGoneDetail?
                             ): Boolean {
+                                diagnosticLogger?.logError("OfficeWebView", "Renderer process gone for ${payload.viewerAssetName}")
                                 isLoading = false
                                 errorMessage = "Document renderer process stopped due to memory pressure. Reopen the file to retry."
                                 return true
@@ -866,6 +912,7 @@ private fun SandboxedOfficePackageWebView(
                         }
                         if (lastTheme != darkTheme) {
                             lastTheme = darkTheme
+                            webView.setBackgroundColor(if (darkTheme) AndroidColor.rgb(15, 23, 42) else AndroidColor.WHITE)
                             webView.evaluateJavascript("window.setDocumentTheme($darkTheme);", null)
                         }
                         if (lastZoomCommandSeq != zoomCommandSeq && zoomCommandMode.isNotEmpty()) {

@@ -7,6 +7,7 @@ import com.example.core.logging.DiagnosticLogger
 import com.example.core.rendering.DocumentTypeDetector
 import com.example.core.rendering.RendererRegistry
 import com.example.core.storage.BackupManager
+import com.example.core.storage.LocalCopyManager
 import com.example.core.storage.RenderMemoryCache
 import com.example.core.storage.SafDocumentHelper
 import com.example.core.storage.TempCacheManager
@@ -25,12 +26,13 @@ class AppContainer(application: Application) {
     val tempCacheManager: TempCacheManager by lazy {
         TempCacheManager(application).apply { cleanupStaleOnStartup() }
     }
+    val localCopyManager: LocalCopyManager by lazy { LocalCopyManager(application) }
     val renderMemoryCache: RenderMemoryCache by lazy { RenderMemoryCache() }
     val safHelper: SafDocumentHelper by lazy { SafDocumentHelper(application, typeDetector) }
     val preferencesRepository: UserPreferencesRepository by lazy { UserPreferencesRepository(application) }
     val database: AppDatabase by lazy { AppDatabase.getInstance(application) }
     val libraryRepository: DocumentLibraryRepository by lazy {
-        DocumentLibraryRepository(database, safHelper)
+        DocumentLibraryRepository(database, safHelper, localCopyManager)
     }
     val diagnosticLogger: DiagnosticLogger by lazy { DiagnosticLogger(application) }
     val backupManager: BackupManager by lazy {

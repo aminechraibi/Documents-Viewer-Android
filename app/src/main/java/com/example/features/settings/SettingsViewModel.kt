@@ -133,6 +133,10 @@ class SettingsViewModel(
         updatePreferences { it.copy(historyEnabled = enabled) }
     }
 
+    fun setAskToSaveSharedCopy(enabled: Boolean) {
+        updatePreferences { it.copy(askToSaveSharedCopy = enabled) }
+    }
+
     fun setThemeMode(mode: ThemeMode) {
         updatePreferences { it.copy(themeMode = mode) }
     }

@@ -17,6 +17,12 @@
       --zebra: #f8fafc;
       --match-bg: #fde047;
       --match-text: #0f172a;
+      --cell-font-size: 13px;
+      --hdr-font-size: 11px;
+      --cell-pad-y: 6px;
+      --cell-pad-x: 8px;
+      --cell-max-w: 280px;
+      --row-hdr-w: 44px;
     }
     body.dark {
       --bg: #0f172a;
@@ -43,12 +49,17 @@
       font-size: 13px;
       overflow: hidden;
     }
-    /* Keep sheet tabs & pager pinned strictly outside the scrollable/zoomable table viewport */
+    /* Explicit fixed inset container keeps sheet tabs & pager pinned outside scrollable table viewport */
     #app {
+      position: fixed;
+      inset: 0;
       display: flex;
       flex-direction: column;
       width: 100%;
       height: 100%;
+      min-width: 0;
+      min-height: 0;
+      background: var(--bg);
       overflow: hidden;
     }
     #toolbar {
@@ -59,12 +70,14 @@
       display: flex;
       flex-direction: column;
       gap: 6px;
+      z-index: 5;
     }
     #tabs {
       display: flex;
       gap: 6px;
       overflow-x: auto;
       padding-bottom: 2px;
+      -webkit-overflow-scrolling: touch;
     }
     .tab-btn {
       border: 1px solid var(--border);
@@ -84,14 +97,22 @@
     }
     #pager {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
+      gap: 6px;
       font-size: 12px;
       color: var(--muted);
     }
+    .pager-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
     .page-controls {
       display: flex;
-      gap: 6px;
+      gap: 4px;
       align-items: center;
     }
     .page-btn {
@@ -108,32 +129,44 @@
       padding: 24px 16px;
       text-align: center;
       color: var(--muted);
+      font-size: 14px;
     }
     #table-wrap {
       flex: 1 1 auto;
+      min-width: 0;
+      min-height: 0;
       overflow: auto;
       -webkit-overflow-scrolling: touch;
       width: 100%;
+      background: var(--bg);
     }
     #table-zoom-inner {
       display: inline-block;
       min-width: 100%;
-      transform-origin: top left;
     }
+    /* border-collapse: separate avoids Chromium sticky-header & large-table blank raster bugs */
     table {
-      border-collapse: collapse;
+      border-collapse: separate;
+      border-spacing: 0;
       min-width: 100%;
       font-variant-numeric: tabular-nums;
+      border-top: 1px solid var(--border);
+      border-left: 1px solid var(--border);
     }
     th, td {
-      border: 1px solid var(--border);
-      padding: 6px 8px;
-      max-width: 280px;
+      border-right: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      padding: var(--cell-pad-y) var(--cell-pad-x);
+      font-size: var(--cell-font-size);
+      line-height: 1.35;
+      max-width: var(--cell-max-w);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: pre-wrap;
       word-break: break-word;
       vertical-align: top;
+      color: var(--text);
+      background: var(--bg);
     }
     th {
       position: sticky;
@@ -142,21 +175,32 @@
       background: var(--header-bg);
       color: var(--muted);
       font-weight: 600;
-      font-size: 11px;
+      font-size: var(--hdr-font-size);
       text-align: center;
+      white-space: nowrap;
+    }
+    th.corner {
+      left: 0;
+      z-index: 3;
+      width: var(--row-hdr-w);
+      min-width: var(--row-hdr-w);
     }
     tbody tr:nth-child(even) td {
       background: var(--zebra);
     }
     td.num { text-align: right; }
     td.row-hdr {
+      position: sticky;
+      left: 0;
+      z-index: 1;
       background: var(--header-bg) !important;
       color: var(--muted);
       font-weight: 600;
       text-align: right;
-      font-size: 11px;
-      width: 44px;
-      min-width: 44px;
+      font-size: var(--hdr-font-size);
+      width: var(--row-hdr-w);
+      min-width: var(--row-hdr-w);
+      white-space: nowrap;
     }
     td.match {
       background: var(--match-bg) !important;
@@ -171,10 +215,17 @@
       <div id="tabs"></div>
       <div id="pager">
         <span id="sheet-meta"></span>
-        <div class="page-controls" id="page-controls" style="display:none;">
-          <button class="page-btn" id="prev-btn">Prev</button>
-          <span id="page-label"></span>
-          <button class="page-btn" id="next-btn">Next</button>
+        <div class="pager-group">
+          <div class="page-controls" id="col-controls" style="display:none;">
+            <button class="page-btn" id="col-prev-btn">Cols ‹</button>
+            <span id="col-label"></span>
+            <button class="page-btn" id="col-next-btn">Cols ›</button>
+          </div>
+          <div class="page-controls" id="page-controls" style="display:none;">
+            <button class="page-btn" id="prev-btn">Prev</button>
+            <span id="page-label"></span>
+            <button class="page-btn" id="next-btn">Next</button>
+          </div>
         </div>
       </div>
     </div>
@@ -187,8 +238,8 @@
   <script src="/assets/office_viewer/xlsx.full.min.js"></script>
   <script>
     (function () {
-      const PAGE_ROWS = 250;
-      const MAX_COLS = 100;
+      const PAGE_ROWS = 150;
+      const PAGE_COLS = 40;
       const params = new URLSearchParams(window.location.search);
       const token = params.get('token') || '';
       const isDark = params.get('theme') === 'dark';
@@ -196,6 +247,7 @@
       let searchTerm = (params.get('q') || '').trim().toLowerCase();
       if (isDark) document.body.classList.add('dark');
 
+      const appEl = document.getElementById('app');
       const toolbarEl = document.getElementById('toolbar');
       const tabsEl = document.getElementById('tabs');
       const metaEl = document.getElementById('sheet-meta');
@@ -203,6 +255,10 @@
       const pageLabel = document.getElementById('page-label');
       const prevBtn = document.getElementById('prev-btn');
       const nextBtn = document.getElementById('next-btn');
+      const colControls = document.getElementById('col-controls');
+      const colLabel = document.getElementById('col-label');
+      const colPrevBtn = document.getElementById('col-prev-btn');
+      const colNextBtn = document.getElementById('col-next-btn');
       const statusEl = document.getElementById('status');
       const tableWrap = document.getElementById('table-wrap');
       const zoomInner = document.getElementById('table-zoom-inner');
@@ -210,6 +266,33 @@
       let workbook = null;
       let activeSheetIdx = 0;
       let activePage = 0;
+      let activeColPage = 0;
+      let notifiedBridge = false;
+
+      function reportFatal(msg) {
+        statusEl.style.display = 'block';
+        statusEl.textContent = msg;
+        statusEl.style.color = '#ef4444';
+        if (!notifiedBridge) {
+          notifiedBridge = true;
+          try { window.OfficeBridge?.onError(msg); } catch (_) {}
+        }
+      }
+
+      window.addEventListener('error', function (e) {
+        if (!notifiedBridge) {
+          const detail = (e && e.message) ? e.message : 'Unexpected spreadsheet viewer error.';
+          reportFatal(detail);
+        }
+      });
+
+      window.addEventListener('unhandledrejection', function (e) {
+        if (!notifiedBridge) {
+          const reason = e && e.reason;
+          const detail = (reason && reason.message) ? reason.message : String(reason || 'Unhandled spreadsheet error.');
+          reportFatal(detail);
+        }
+      });
 
       function applyZoom(preserveScrollRatio) {
         const prevMaxX = Math.max(1, tableWrap.scrollWidth - tableWrap.clientWidth);
@@ -217,10 +300,17 @@
         const rx = preserveScrollRatio ? (tableWrap.scrollLeft / prevMaxX) : 0;
         const ry = preserveScrollRatio ? (tableWrap.scrollTop / prevMaxY) : 0;
 
-        zoomInner.style.zoom = String(userScale.toFixed(4));
+        // Scale typography & cell spacing directly via CSS variables instead of non-standard CSS zoom
+        const rootStyle = appEl.style;
+        rootStyle.setProperty('--cell-font-size', (13 * userScale).toFixed(2) + 'px');
+        rootStyle.setProperty('--hdr-font-size', (11 * userScale).toFixed(2) + 'px');
+        rootStyle.setProperty('--cell-pad-y', Math.max(3, 6 * userScale).toFixed(2) + 'px');
+        rootStyle.setProperty('--cell-pad-x', Math.max(4, 8 * userScale).toFixed(2) + 'px');
+        rootStyle.setProperty('--cell-max-w', Math.round(280 * userScale) + 'px');
+        rootStyle.setProperty('--row-hdr-w', Math.max(28, Math.round(44 * userScale)) + 'px');
 
         if (preserveScrollRatio) {
-          requestAnimationFrame(() => {
+          requestAnimationFrame(function () {
             const nextMaxX = Math.max(0, tableWrap.scrollWidth - tableWrap.clientWidth);
             const nextMaxY = Math.max(0, tableWrap.scrollHeight - tableWrap.clientHeight);
             tableWrap.scrollLeft = Math.round(rx * nextMaxX);
@@ -232,12 +322,14 @@
       function computeFitWidthScale() {
         const table = zoomInner.querySelector('table');
         if (!table) return 1;
-        const prevZoom = zoomInner.style.zoom;
-        zoomInner.style.zoom = '1';
-        const naturalW = table.scrollWidth || tableWrap.clientWidth;
-        const availW = Math.max(180, tableWrap.clientWidth - 4);
-        zoomInner.style.zoom = prevZoom;
-        return Math.max(0.5, Math.min(2.0, availW / Math.max(1, naturalW)));
+        const prevScale = userScale;
+        userScale = 1;
+        applyZoom(false);
+        const naturalW = table.scrollWidth || tableWrap.clientWidth || 1;
+        const availW = Math.max(180, (tableWrap.clientWidth || window.innerWidth || 360) - 4);
+        const fit = Math.max(0.5, Math.min(2.0, availW / Math.max(1, naturalW)));
+        userScale = prevScale;
+        return fit;
       }
 
       function colName(c) {
@@ -251,15 +343,94 @@
         return s;
       }
 
+      function isCellPopulated(cell) {
+        if (!cell) return false;
+        if (typeof cell.w === 'string' && cell.w.length > 0) return true;
+        if (cell.v !== undefined && cell.v !== null && cell.v !== '') return true;
+        if (typeof cell.f === 'string' && cell.f.length > 0) return true;
+        return false;
+      }
+
+      /**
+       * Computes actual populated cell bounds so Google Sheets exports with giant empty
+       * <dimension ref="A1:Z1000"> ranges (or missing !ref) stay fast and compact.
+       */
+      function computeSheetBounds(ws) {
+        if (!ws || typeof ws !== 'object') return null;
+        let minR = Infinity, minC = Infinity, maxR = -1, maxC = -1;
+        const keys = Object.keys(ws);
+        for (let i = 0; i < keys.length; i++) {
+          const k = keys[i];
+          if (k.charCodeAt(0) === 33) continue; // skip '!' meta keys
+          if (!isCellPopulated(ws[k])) continue;
+          try {
+            const addr = XLSX.utils.decode_cell(k);
+            if (!isFinite(addr.r) || !isFinite(addr.c) || addr.r < 0 || addr.c < 0) continue;
+            if (addr.r < minR) minR = addr.r;
+            if (addr.c < minC) minC = addr.c;
+            if (addr.r > maxR) maxR = addr.r;
+            if (addr.c > maxC) maxC = addr.c;
+          } catch (_) {}
+        }
+
+        if (maxR < 0 || maxC < 0) {
+          if (ws['!ref']) {
+            try {
+              const ref = XLSX.utils.decode_range(ws['!ref']);
+              if (ref && ref.s && ref.e && ref.e.r >= ref.s.r && ref.e.c >= ref.s.c) {
+                return { s: { r: ref.s.r, c: ref.s.c }, e: { r: ref.e.r, c: ref.e.c }, hasValues: false };
+              }
+            } catch (_) {}
+          }
+          return null;
+        }
+
+        const merges = Array.isArray(ws['!merges']) ? ws['!merges'] : [];
+        for (let i = 0; i < merges.length; i++) {
+          const m = merges[i];
+          if (!m || !m.s || !m.e) continue;
+          const anchor = ws[XLSX.utils.encode_cell({ r: m.s.r, c: m.s.c })];
+          if (isCellPopulated(anchor)) {
+            if (m.e.r > maxR) maxR = m.e.r;
+            if (m.e.c > maxC) maxC = m.e.c;
+          }
+        }
+
+        return {
+          s: { r: Math.max(0, minR), c: Math.max(0, minC) },
+          e: { r: maxR, c: maxC },
+          hasValues: true
+        };
+      }
+
+      function pickInitialSheetIndex(wb) {
+        const names = wb.SheetNames || [];
+        const sheetMeta = (wb.Workbook && Array.isArray(wb.Workbook.Sheets)) ? wb.Workbook.Sheets : [];
+        let firstVisible = -1;
+        for (let i = 0; i < names.length; i++) {
+          const hidden = sheetMeta[i] && sheetMeta[i].Hidden && sheetMeta[i].Hidden !== 0;
+          if (hidden) continue;
+          if (firstVisible === -1) firstVisible = i;
+          const bounds = computeSheetBounds(wb.Sheets[names[i]]);
+          if (bounds && bounds.hasValues) return i;
+        }
+        if (firstVisible >= 0) return firstVisible;
+        return 0;
+      }
+
       function renderTabs() {
         tabsEl.textContent = '';
-        workbook.SheetNames.forEach((name, idx) => {
+        workbook.SheetNames.forEach(function (name, idx) {
           const btn = document.createElement('button');
+          btn.type = 'button';
           btn.className = 'tab-btn' + (idx === activeSheetIdx ? ' active' : '');
           btn.textContent = name;
-          btn.onclick = () => {
+          btn.onclick = function () {
             activeSheetIdx = idx;
             activePage = 0;
+            activeColPage = 0;
+            tableWrap.scrollLeft = 0;
+            tableWrap.scrollTop = 0;
             renderTabs();
             renderActiveSheet();
           };
@@ -273,43 +444,56 @@
         const ws = workbook.Sheets[sheetName];
         zoomInner.textContent = '';
 
-        if (!ws || !ws['!ref']) {
+        const range = computeSheetBounds(ws);
+        if (!ws || !range || !range.hasValues) {
           metaEl.textContent = sheetName + ' • Empty sheet';
           pagerControls.style.display = 'none';
+          colControls.style.display = 'none';
           const empty = document.createElement('div');
           empty.id = 'status';
-          empty.textContent = 'This sheet contains no cells.';
+          empty.textContent = 'This sheet contains no values.';
           zoomInner.appendChild(empty);
           return;
         }
 
-        const range = XLSX.utils.decode_range(ws['!ref']);
         const totalRows = Math.max(0, range.e.r - range.s.r + 1);
-        const totalCols = Math.min(MAX_COLS, Math.max(1, range.e.c - range.s.c + 1));
+        const totalCols = Math.max(1, range.e.c - range.s.c + 1);
         const totalPages = Math.max(1, Math.ceil(totalRows / PAGE_ROWS));
+        const totalColPages = Math.max(1, Math.ceil(totalCols / PAGE_COLS));
         if (activePage >= totalPages) activePage = totalPages - 1;
+        if (activeColPage >= totalColPages) activeColPage = totalColPages - 1;
 
         const rStart = range.s.r + activePage * PAGE_ROWS;
         const rEnd = Math.min(range.e.r, rStart + PAGE_ROWS - 1);
-        const cStart = range.s.c;
-        const cEnd = cStart + totalCols - 1;
+        const cStart = range.s.c + activeColPage * PAGE_COLS;
+        const cEnd = Math.min(range.e.c, cStart + PAGE_COLS - 1);
 
-        const colTruncNote = (range.e.c - range.s.c + 1) > MAX_COLS ? ' (first ' + MAX_COLS + ' cols)' : '';
-        metaEl.textContent = sheetName + ' • ' + totalRows + ' rows × ' + (range.e.c - range.s.c + 1) + ' cols' + colTruncNote;
+        metaEl.textContent = sheetName + ' • ' + totalRows + ' rows × ' + totalCols + ' cols';
 
         if (totalPages > 1) {
           pagerControls.style.display = 'flex';
-          pageLabel.textContent = 'Page ' + (activePage + 1) + '/' + totalPages;
+          pageLabel.textContent = 'Rows ' + (rStart + 1) + '–' + (rEnd + 1) + ' (' + (activePage + 1) + '/' + totalPages + ')';
           prevBtn.disabled = activePage <= 0;
           nextBtn.disabled = activePage >= totalPages - 1;
         } else {
           pagerControls.style.display = 'none';
         }
 
-        const merges = ws['!merges'] || [];
+        if (totalColPages > 1) {
+          colControls.style.display = 'flex';
+          colLabel.textContent = colName(cStart) + '–' + colName(cEnd);
+          colPrevBtn.disabled = activeColPage <= 0;
+          colNextBtn.disabled = activeColPage >= totalColPages - 1;
+        } else {
+          colControls.style.display = 'none';
+        }
+
+        const merges = Array.isArray(ws['!merges']) ? ws['!merges'] : [];
         const skipMap = new Set();
         const spanMap = new Map();
-        for (const m of merges) {
+        for (let i = 0; i < merges.length; i++) {
+          const m = merges[i];
+          if (!m || !m.s || !m.e) continue;
           if (m.e.r < rStart || m.s.r > rEnd || m.e.c < cStart || m.s.c > cEnd) continue;
           const sr = Math.max(m.s.r, rStart);
           const sc = Math.max(m.s.c, cStart);
@@ -327,6 +511,7 @@
         const thead = document.createElement('thead');
         const headRow = document.createElement('tr');
         const corner = document.createElement('th');
+        corner.className = 'corner';
         corner.textContent = '#';
         headRow.appendChild(corner);
         for (let c = cStart; c <= cEnd; c++) {
@@ -374,14 +559,28 @@
         applyZoom(false);
       }
 
-      prevBtn.onclick = () => {
+      prevBtn.onclick = function () {
         if (activePage > 0) {
           activePage--;
+          tableWrap.scrollTop = 0;
           renderActiveSheet();
         }
       };
-      nextBtn.onclick = () => {
+      nextBtn.onclick = function () {
         activePage++;
+        tableWrap.scrollTop = 0;
+        renderActiveSheet();
+      };
+      colPrevBtn.onclick = function () {
+        if (activeColPage > 0) {
+          activeColPage--;
+          tableWrap.scrollLeft = 0;
+          renderActiveSheet();
+        }
+      };
+      colNextBtn.onclick = function () {
+        activeColPage++;
+        tableWrap.scrollLeft = 0;
         renderActiveSheet();
       };
 
@@ -408,27 +607,61 @@
         applyZoom(false);
       };
 
+      function loadWorkbookBuffer(url) {
+        return fetch(url).then(function (res) {
+          if (!res.ok) throw new Error('Unable to read local spreadsheet (' + res.status + ')');
+          return res.arrayBuffer();
+        }).catch(function () {
+          // Fallback to XHR for WebView builds that mishandle fetch() with intercepted URLs
+          return new Promise(function (resolve, reject) {
+            const xhr = new XMLHttpRequest();
+            xhr.open('GET', url, true);
+            xhr.responseType = 'arraybuffer';
+            xhr.onload = function () {
+              if ((xhr.status === 200 || xhr.status === 0) && xhr.response) {
+                resolve(xhr.response);
+              } else {
+                reject(new Error('Unable to read local spreadsheet (' + xhr.status + ')'));
+              }
+            };
+            xhr.onerror = function () {
+              reject(new Error('Unable to read local spreadsheet stream.'));
+            };
+            xhr.send();
+          });
+        });
+      }
+
       async function boot() {
         try {
           if (!token) throw new Error('Missing workbook token');
-          const res = await fetch('/doc/' + encodeURIComponent(token));
-          if (!res.ok) throw new Error('Unable to read local spreadsheet (' + res.status + ')');
-          const buffer = await res.arrayBuffer();
+          const buffer = await loadWorkbookBuffer('/doc/' + encodeURIComponent(token));
           if (!window.XLSX) throw new Error('SheetJS engine failed to load');
           workbook = XLSX.read(new Uint8Array(buffer), { type: 'array', dense: false });
           if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
             throw new Error('No worksheets found in workbook.');
           }
+          activeSheetIdx = pickInitialSheetIndex(workbook);
           statusEl.style.display = 'none';
           toolbarEl.style.display = 'flex';
           renderTabs();
           renderActiveSheet();
-          window.OfficeBridge?.onLoaded(workbook.SheetNames.length);
+          const sheetCount = workbook.SheetNames.length;
+          const notify = function () {
+            if (!notifiedBridge) {
+              notifiedBridge = true;
+              try { window.OfficeBridge?.onLoaded(sheetCount); } catch (_) {}
+            }
+          };
+          if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(function () { requestAnimationFrame(notify); });
+            setTimeout(notify, 400);
+          } else {
+            notify();
+          }
         } catch (err) {
           const msg = (err && err.message) ? err.message : 'Unable to open spreadsheet.';
-          statusEl.textContent = msg;
-          statusEl.style.color = '#ef4444';
-          window.OfficeBridge?.onError(msg);
+          reportFatal(msg);
         }
       }
       boot();
