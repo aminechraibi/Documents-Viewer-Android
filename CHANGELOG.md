@@ -5,6 +5,17 @@ All notable changes to **Documents Viewer** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-23
+
+### Added
+- **Optional Local Copy for Temporary Shared Files**: When opening a document from a non-persistable `content://` link (such as WhatsApp or another app), the viewer now asks whether to keep a private local copy inside the app so it remains accessible after the sender's temporary grant expires. Includes a "Don't ask again" option, a **Settings → Ask to keep shared files locally** toggle, and a **Save local copy** overflow menu action.
+- **Immersive Fullscreen Mode**: Upgraded viewer fullscreen to true sticky immersive mode (`WindowInsetsControllerCompat` hiding status and navigation bars with swipe-to-peek), added `BackHandler` exit-fullscreen-first support, `displayCutout` safe padding, smooth animated chrome transitions, a one-tap fullscreen icon in the top bar (always visible on non-slide documents and wide screens), and an auto-dimming floating exit/rotate control pill with a transient exit hint.
+- **Library Migration & Automatic Cleanup**: Keeping a local copy preserves recents, favorites, bookmarks, and reading position, and removes unreferenced saved copies automatically when items are removed, history is cleared, or all local data is wiped.
+
+### Fixed
+- **Excel / Spreadsheet Blank Viewer Fix**: Replaced non-standard CSS zoom and `border-collapse: collapse` in `sheet_viewer.html` with CSS-variable scaling, fixed-viewport flex sizing (`min-height: 0`), `border-collapse: separate`, populated-range trimming, row/column paging, first-visible-sheet selection, XHR fallback, and global error reporting. Hardened `OfficeViewerContent` WebView layout, background syncing, `onPageFinished` timeout guard, and `DiagnosticLogger` error reporting.
+- **Access Expiration Handling**: Improved SAF persistable-permission handling with `openInputStream` fallback, `ON_RESUME` grant refreshes on Home and Favorites, `EXTRA_INITIAL_URI` when reopening expired files, stale recent replacement, and clearer `"Access expired — tap to reopen"` wording.
+
 ## [1.2.0] - 2026-12-22
 
 ### Changed

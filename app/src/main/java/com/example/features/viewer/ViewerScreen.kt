@@ -13,19 +13,39 @@ import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.SpeakerNotes
@@ -52,7 +72,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,17 +79,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -81,7 +104,11 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import com.example.core.model.OrientationPreference
 import com.example.core.rendering.CsvDocumentSession
 import com.example.core.rendering.EpubDocumentSession
@@ -117,6 +144,9 @@ fun ViewerScreen(
     var showInfoDialog by remember { mutableStateOf(false) }
     var showBookmarksSheet by remember { mutableStateOf(false) }
     var showAddBookmarkDialog by remember { mutableStateOf(false) }
+    var fullscreenControlsExpanded by remember { mutableStateOf(true) }
+    var showFullscreenHint by remember { mutableStateOf(false) }
+    var fullscreenInteractionSeq by remember { mutableIntStateOf(0) }
 
     val reauthorizeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -126,11 +156,62 @@ fun ViewerScreen(
         }
     }
 
+    // System Back exits fullscreen before navigating back out of the document
+    BackHandler(enabled = state.isFullscreen) {
+        viewModel.setFullscreen(false)
+    }
+
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage
         if (msg != null) {
             snackbarHostState.showSnackbar(msg)
             viewModel.clearSnackbar()
+        }
+    }
+
+    // Close inline search automatically when entering fullscreen and show transient exit hint
+    LaunchedEffect(state.isFullscreen) {
+        if (state.isFullscreen) {
+            showSearchBar = false
+            fullscreenControlsExpanded = true
+            showFullscreenHint = true
+            fullscreenInteractionSeq++
+            delay(2800L)
+            showFullscreenHint = false
+        } else {
+            showFullscreenHint = false
+            fullscreenControlsExpanded = true
+        }
+    }
+
+    // Auto-compact and dim floating fullscreen controls after brief inactivity
+    LaunchedEffect(state.isFullscreen, fullscreenInteractionSeq) {
+        if (state.isFullscreen) {
+            fullscreenControlsExpanded = true
+            delay(3200L)
+            fullscreenControlsExpanded = false
+        }
+    }
+
+    // True Android sticky immersive mode synced with fullscreen state; always restore on dispose
+    DisposableEffect(state.isFullscreen, activity, localView) {
+        val window = activity?.window
+        val controller = if (window != null) WindowCompat.getInsetsController(window, localView) else null
+        if (controller != null) {
+            if (state.isFullscreen) {
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose {
+            if (controller != null && state.isFullscreen) {
+                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
         }
     }
 
@@ -157,74 +238,105 @@ fun ViewerScreen(
 
     val readySession = (state.contentState as? ViewerContentState.Ready)?.session
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            if (!state.isFullscreen) {
-                TopAppBar(
-                    navigationIcon = {
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("viewer_back_button")
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                        }
-                    },
-                    title = {
-                        val title = when (val c = state.contentState) {
-                            is ViewerContentState.Loading -> c.fileNameHint
-                            is ViewerContentState.Ready -> c.session.metadata.displayName
-                            is ViewerContentState.Error -> c.title
-                        }
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ),
-                    actions = {
-                        if (readySession != null) {
-                            if (readySession.capabilities.supportsSearch) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isWideScreen = maxWidth >= 520.dp
+
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = if (state.isFullscreen) {
+                WindowInsets(0, 0, 0, 0)
+            } else {
+                ScaffoldDefaults.contentWindowInsets
+            },
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                AnimatedVisibility(
+                    visible = !state.isFullscreen,
+                    enter = expandVertically(
+                        expandFrom = Alignment.Top,
+                        animationSpec = tween(durationMillis = 220)
+                    ) + fadeIn(animationSpec = tween(durationMillis = 200)),
+                    exit = shrinkVertically(
+                        shrinkTowards = Alignment.Top,
+                        animationSpec = tween(durationMillis = 180)
+                    ) + fadeOut(animationSpec = tween(durationMillis = 150))
+                ) {
+                    TopAppBar(
+                        navigationIcon = {
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("viewer_back_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            }
+                        },
+                        title = {
+                            val title = when (val c = state.contentState) {
+                                is ViewerContentState.Loading -> c.fileNameHint
+                                is ViewerContentState.Ready -> c.session.metadata.displayName
+                                is ViewerContentState.Error -> c.title
+                            }
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        ),
+                        actions = {
+                            if (readySession != null) {
+                                if (readySession.capabilities.supportsSearch) {
+                                    IconButton(
+                                        onClick = { showSearchBar = !showSearchBar },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(Icons.Filled.Search, contentDescription = "Search in document")
+                                    }
+                                }
+                                if (readySession.capabilities.supportsSpeakerNotes) {
+                                    IconButton(
+                                        onClick = viewModel::toggleSpeakerNotes,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("speaker_notes_action_icon")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.SpeakerNotes,
+                                            contentDescription = if (state.speakerNotesEnabled) "Hide speaker notes" else "Show speaker notes",
+                                            tint = if (state.speakerNotesEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                if (!readySession.capabilities.supportsSpeakerNotes || isWideScreen) {
+                                    IconButton(
+                                        onClick = { viewModel.setFullscreen(true) },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("viewer_fullscreen_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Fullscreen,
+                                            contentDescription = "Enter fullscreen"
+                                        )
+                                    }
+                                }
                                 IconButton(
-                                    onClick = { showSearchBar = !showSearchBar },
+                                    onClick = viewModel::toggleFavorite,
                                     modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
-                                    Icon(Icons.Filled.Search, contentDescription = "Search in document")
-                                }
-                            }
-                            if (readySession.capabilities.supportsSpeakerNotes) {
-                                IconButton(
-                                    onClick = viewModel::toggleSpeakerNotes,
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("speaker_notes_action_icon")
-                                ) {
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.SpeakerNotes,
-                                        contentDescription = if (state.speakerNotesEnabled) "Hide speaker notes" else "Show speaker notes",
-                                        tint = if (state.speakerNotesEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        imageVector = if (state.isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                                        contentDescription = if (state.isFavorite) "Remove favorite" else "Favorite document",
+                                        tint = if (state.isFavorite) BadgeDataAmber else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                            }
-                            IconButton(
-                                onClick = viewModel::toggleFavorite,
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            ) {
-                                Icon(
-                                    imageVector = if (state.isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                                    contentDescription = if (state.isFavorite) "Remove favorite" else "Favorite document",
-                                    tint = if (state.isFavorite) BadgeDataAmber else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Box {
+                                Box {
                                 IconButton(
                                     onClick = { overflowExpanded = true },
                                     modifier = Modifier
@@ -346,47 +458,48 @@ fun ViewerScreen(
                     }
                 )
             }
-        },
-        floatingActionButton = {
-            if (state.isFullscreen) {
-                FloatingActionButton(
-                    onClick = viewModel::toggleFullscreen,
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
-                ) {
-                    Icon(Icons.Filled.FullscreenExit, contentDescription = "Exit fullscreen")
-                }
-            }
         }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            if (showSearchBar && readySession?.capabilities?.supportsSearch == true) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text("Search inside document…") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        trailingIcon = {
-                            IconButton(onClick = {
-                                searchQuery = ""
-                                showSearchBar = false
-                            }) {
-                                Icon(Icons.Filled.Close, contentDescription = "Close search")
-                            }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .then(
+                        if (state.isFullscreen) {
+                            Modifier.windowInsetsPadding(WindowInsets.displayCutout)
+                        } else {
+                            Modifier
                         }
                     )
+            ) {
+                AnimatedVisibility(
+                    visible = showSearchBar && !state.isFullscreen && readySession?.capabilities?.supportsSearch == true,
+                    enter = expandVertically(animationSpec = tween(180)) + fadeIn(tween(160)),
+                    exit = shrinkVertically(animationSpec = tween(150)) + fadeOut(tween(120))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Search inside document…") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            trailingIcon = {
+                                IconButton(onClick = {
+                                    searchQuery = ""
+                                    showSearchBar = false
+                                }) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Close search")
+                                }
+                            }
+                        )
+                    }
                 }
-            }
 
             when (val content = state.contentState) {
                 is ViewerContentState.Loading -> {
@@ -501,6 +614,130 @@ fun ViewerScreen(
                                 title = "Unsupported format",
                                 message = "No viewer available for ${session.format.displayName}."
                             )
+                        }
+                    }
+                }
+            }
+        }
+        }
+
+        // Sleek auto-dimming immersive fullscreen control pill respecting display cutouts and nav bars
+        AnimatedVisibility(
+            visible = state.isFullscreen,
+            enter = fadeIn(animationSpec = tween(200)),
+            exit = fadeOut(animationSpec = tween(160)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars))
+                .padding(horizontal = 16.dp, vertical = 16.dp)
+        ) {
+            val pillAlpha by animateFloatAsState(
+                targetValue = if (fullscreenControlsExpanded) 0.92f else 0.54f,
+                animationSpec = tween(durationMillis = 280),
+                label = "fullscreenPillAlpha"
+            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AnimatedVisibility(
+                    visible = showFullscreenHint,
+                    enter = fadeIn(tween(220)) + expandVertically(tween(220)),
+                    exit = fadeOut(tween(260)) + shrinkVertically(tween(220))
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.86f),
+                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                        shadowElevation = 4.dp
+                    ) {
+                        Text(
+                            text = "Swipe from edge or press Back to exit",
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = pillAlpha),
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    shadowElevation = if (fullscreenControlsExpanded) 6.dp else 2.dp
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable {
+                                    viewModel.setFullscreen(false)
+                                }
+                                .padding(
+                                    start = 12.dp,
+                                    end = if (fullscreenControlsExpanded) 14.dp else 12.dp,
+                                    top = 12.dp,
+                                    bottom = 12.dp
+                                )
+                                .testTag("viewer_exit_fullscreen_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.FullscreenExit,
+                                contentDescription = "Exit fullscreen",
+                                modifier = Modifier.size(20.dp)
+                            )
+                            AnimatedVisibility(
+                                visible = fullscreenControlsExpanded,
+                                enter = expandHorizontally(tween(200)) + fadeIn(tween(180)),
+                                exit = shrinkHorizontally(tween(200)) + fadeOut(tween(150))
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Exit fullscreen",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        if (activity != null) {
+                            AnimatedVisibility(
+                                visible = fullscreenControlsExpanded,
+                                enter = expandHorizontally(tween(200)) + fadeIn(tween(180)),
+                                exit = shrinkHorizontally(tween(200)) + fadeOut(tween(150))
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    VerticalDivider(
+                                        modifier = Modifier.height(20.dp),
+                                        color = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.25f)
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            fullscreenInteractionSeq++
+                                            val next = if (activity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
+                                                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                            } else {
+                                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                            }
+                                            activity.requestedOrientation = next
+                                        },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("viewer_fullscreen_rotate_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.ScreenRotation,
+                                            contentDescription = "Rotate orientation",
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

@@ -93,6 +93,33 @@ class MainActivityAndNavigationUiTest {
         composeRule.onNodeWithText("sample_md.md").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("viewer_back_button").assertIsDisplayed()
+
+        // Wait for Markdown document session to finish loading so inline fullscreen button appears
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            composeRule.onAllNodes(hasTestTag("viewer_fullscreen_button")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("viewer_fullscreen_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("viewer_exit_fullscreen_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("viewer_fullscreen_rotate_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("viewer_back_button").assertDoesNotExist()
+
+        // System Back should exit fullscreen first instead of closing the viewer
+        composeRule.activityRule.scenario.onActivity { activity ->
+            activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("viewer_back_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("viewer_exit_fullscreen_button").assertDoesNotExist()
+
+        // Re-enter fullscreen and exit via the floating pill
+        composeRule.onNodeWithTag("viewer_fullscreen_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("viewer_exit_fullscreen_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("viewer_back_button").assertIsDisplayed()
+
         composeRule.onNodeWithTag("viewer_back_button").performClick()
         composeRule.waitForIdle()
 
@@ -126,7 +153,7 @@ class MainActivityAndNavigationUiTest {
             .performScrollToNode(hasTestTag("about_version_text"))
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("about_version_text").assertIsDisplayed()
-        composeRule.onNodeWithText("Documents Viewer v1.2.0 (build 3)").assertIsDisplayed()
+        composeRule.onNodeWithText("Documents Viewer v1.3.0 (build 4)").assertIsDisplayed()
 
         composeRule.onNodeWithTag("settings_list")
             .performScrollToNode(hasTestTag("support_kofi_button"))

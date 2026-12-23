@@ -438,6 +438,10 @@ class ViewerViewModel(
         isFullscreen.value = !isFullscreen.value
     }
 
+    fun setFullscreen(enabled: Boolean) {
+        isFullscreen.value = enabled
+    }
+
     fun toggleKeepAwake() {
         keepScreenAwake.value = !keepScreenAwake.value
     }
