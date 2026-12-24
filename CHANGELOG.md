@@ -5,6 +5,14 @@ All notable changes to **Documents Viewer** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - 2026-12-24
+
+### Added
+- **Excel Cell Coloring & Show/Hide Toggle**: Added offline OOXML style parsing (`theme1.xml` + `styles.xml` via bundled JSZip, with SheetJS `cellStyles` fallback for `.xls`) to display real cell background fills (RGB, theme+tint, indexed), font colors with automatic contrast, bold, and italic styling. Includes an instant **Colors / Colors off** pill toggle in the spreadsheet toolbar whenever a workbook contains cell styling.
+
+### Fixed
+- **Excel / Spreadsheet Vertical Text Wrapping Fix**: Fixed wide spreadsheets squeezing all visible columns into the phone screen width and breaking words letter-by-letter vertically. The table now sizes to its natural horizontal width (`width: max-content`) with smooth horizontal scrolling, compact `48px` minimum column width, crisp single-line cells by default, full-width merged `colspan` cells, and sensible wrapping (`110px` minimum width) only for multiline or long text cells.
+
 ## [1.3.0] - 2026-12-23
 
 ### Added

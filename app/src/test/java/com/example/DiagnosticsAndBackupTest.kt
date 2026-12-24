@@ -104,7 +104,7 @@ class DiagnosticsAndBackupTest {
             val report = logger.formatReportForAi()
             assertTrue(report.contains("=== Diagnostics Report ==="))
             assertTrue(report.contains("Documents Viewer"))
-            assertTrue(report.contains("1.3.0"))
+            assertTrue(report.contains("1.3.1"))
             assertFalse("Must redact API key", report.contains(fakeGoogleKey))
             assertFalse("Must redact token value", report.contains("supersecret123"))
             assertFalse("Must redact email", report.contains("user@example.com"))
@@ -117,8 +117,8 @@ class DiagnosticsAndBackupTest {
     fun `diagnostic logger reads real app version metadata from PackageManager`() {
         val info = logger.getAppVersionInfo()
         assertEquals("Documents Viewer", info.appName)
-        assertEquals("1.3.0", info.versionName)
-        assertEquals(4L, info.versionCode)
+        assertEquals("1.3.1", info.versionName)
+        assertEquals(5L, info.versionCode)
         assertEquals(app.packageName, info.packageName)
     }
 

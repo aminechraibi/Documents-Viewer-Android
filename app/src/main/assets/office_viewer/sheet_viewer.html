@@ -20,8 +20,10 @@
       --cell-font-size: 13px;
       --hdr-font-size: 11px;
       --cell-pad-y: 6px;
-      --cell-pad-x: 8px;
-      --cell-max-w: 280px;
+      --cell-pad-x: 10px;
+      --cell-min-w: 48px;
+      --cell-max-w: 320px;
+      --cell-wrap-min-w: 110px;
       --row-hdr-w: 44px;
     }
     body.dark {
@@ -125,6 +127,37 @@
       cursor: pointer;
     }
     .page-btn:disabled { opacity: 0.4; }
+    .color-toggle-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .color-toggle-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: var(--accent);
+    }
+    .color-swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: conic-gradient(#ef4444, #f59e0b, #22c55e, #3b82f6, #a855f7, #ef4444);
+      border: 1px solid rgba(15, 23, 42, 0.25);
+      flex: 0 0 auto;
+    }
+    .color-toggle-btn:not(.active) .color-swatch {
+      background: transparent;
+      border: 1.5px solid var(--muted);
+    }
     #status {
       padding: 24px 16px;
       text-align: center;
@@ -140,15 +173,19 @@
       width: 100%;
       background: var(--bg);
     }
+    /* Use width: max-content so wide sheets scroll horizontally instead of squeezing columns */
     #table-zoom-inner {
-      display: inline-block;
+      display: block;
+      width: max-content;
       min-width: 100%;
     }
     /* border-collapse: separate avoids Chromium sticky-header & large-table blank raster bugs */
     table {
       border-collapse: separate;
       border-spacing: 0;
+      width: max-content;
       min-width: 100%;
+      table-layout: auto;
       font-variant-numeric: tabular-nums;
       border-top: 1px solid var(--border);
       border-left: 1px solid var(--border);
@@ -159,14 +196,23 @@
       padding: var(--cell-pad-y) var(--cell-pad-x);
       font-size: var(--cell-font-size);
       line-height: 1.35;
+      min-width: var(--cell-min-w);
       max-width: var(--cell-max-w);
       overflow: hidden;
       text-overflow: ellipsis;
-      white-space: pre-wrap;
-      word-break: break-word;
-      vertical-align: top;
+      white-space: nowrap;
+      vertical-align: middle;
       color: var(--text);
       background: var(--bg);
+    }
+    td.wrap {
+      white-space: pre-wrap;
+      overflow-wrap: break-word;
+      min-width: var(--cell-wrap-min-w);
+      vertical-align: top;
+    }
+    td[colspan] {
+      max-width: none;
     }
     th {
       position: sticky;
@@ -184,6 +230,7 @@
       z-index: 3;
       width: var(--row-hdr-w);
       min-width: var(--row-hdr-w);
+      max-width: var(--row-hdr-w);
     }
     tbody tr:nth-child(even) td {
       background: var(--zebra);
@@ -200,6 +247,7 @@
       font-size: var(--hdr-font-size);
       width: var(--row-hdr-w);
       min-width: var(--row-hdr-w);
+      max-width: var(--row-hdr-w);
       white-space: nowrap;
     }
     td.match {
@@ -207,15 +255,35 @@
       color: var(--match-text) !important;
       font-weight: 600;
     }
+    #app.show-colors td.has-bg {
+      background: var(--cell-bg) !important;
+    }
+    #app.show-colors td.has-fg {
+      color: var(--cell-fg) !important;
+    }
+    #app.show-colors td.is-bold {
+      font-weight: 700;
+    }
+    #app.show-colors td.is-italic {
+      font-style: italic;
+    }
+    #app.show-colors td.match {
+      background: var(--match-bg) !important;
+      color: var(--match-text) !important;
+    }
   </style>
 </head>
 <body>
-  <div id="app">
+  <div id="app" class="show-colors">
     <div id="toolbar" style="display:none;">
       <div id="tabs"></div>
       <div id="pager">
         <span id="sheet-meta"></span>
         <div class="pager-group">
+          <button type="button" class="color-toggle-btn active" id="color-toggle-btn" style="display:none;" aria-pressed="true" title="Show or hide cell colors">
+            <span class="color-swatch" aria-hidden="true"></span>
+            <span id="color-toggle-label">Colors</span>
+          </button>
           <div class="page-controls" id="col-controls" style="display:none;">
             <button class="page-btn" id="col-prev-btn">Cols ‹</button>
             <span id="col-label"></span>
@@ -235,6 +303,7 @@
     </div>
   </div>
 
+  <script src="/assets/office_viewer/jszip.min.js"></script>
   <script src="/assets/office_viewer/xlsx.full.min.js"></script>
   <script>
     (function () {
@@ -251,6 +320,8 @@
       const toolbarEl = document.getElementById('toolbar');
       const tabsEl = document.getElementById('tabs');
       const metaEl = document.getElementById('sheet-meta');
+      const colorToggleBtn = document.getElementById('color-toggle-btn');
+      const colorToggleLabel = document.getElementById('color-toggle-label');
       const pagerControls = document.getElementById('page-controls');
       const pageLabel = document.getElementById('page-label');
       const prevBtn = document.getElementById('prev-btn');
@@ -268,6 +339,343 @@
       let activePage = 0;
       let activeColPage = 0;
       let notifiedBridge = false;
+      let showColors = true;
+      let workbookStyleData = null; // { sheetStyles: Map<sheetName, Map<addr, {bg,fg,bold,italic}>>, hasAnyColors: bool }
+      let hasWorkbookColors = false;
+
+      // Standard OOXML 64-entry indexed color palette
+      const INDEXED_COLORS = [
+        '#000000','#ffffff','#ff0000','#00ff00','#0000ff','#ffff00','#ff00ff','#00ffff',
+        '#000000','#ffffff','#ff0000','#00ff00','#0000ff','#ffff00','#ff00ff','#00ffff',
+        '#800000','#008000','#000080','#808000','#800080','#008080','#c0c0c0','#808080',
+        '#9999ff','#993366','#ffffcc','#ccffff','#660066','#ff8080','#0066cc','#ccccff',
+        '#000080','#ff00ff','#ffff00','#00ffff','#800080','#800000','#008080','#0000ff',
+        '#00ccff','#ccffff','#ccffcc','#ffff99','#99ccff','#ff99cc','#cc99ff','#ffcc99',
+        '#3366ff','#33cccc','#99cc00','#ffcc00','#ff9900','#ff6600','#666699','#969696',
+        '#003366','#339966','#003300','#333300','#993300','#993366','#333399','#333333'
+      ];
+
+      const DEFAULT_THEME_COLORS = [
+        '#ffffff','#000000','#e7e6e6','#44546a','#4472c4','#ed7d31',
+        '#a5a5a5','#ffc000','#5b9bd5','#70ad47','#0563c1','#954f72'
+      ];
+
+      function normalizeHex(raw) {
+        if (!raw || typeof raw !== 'string') return null;
+        let h = raw.trim().replace(/^#/, '');
+        if (h.length === 8) {
+          // ARGB: ignore fully transparent fills
+          if (h.slice(0, 2).toLowerCase() === '00') return null;
+          h = h.slice(2);
+        }
+        if (/^[0-9a-fA-F]{6}$/.test(h)) return '#' + h.toLowerCase();
+        return null;
+      }
+
+      function applyTint(hex, tint) {
+        if (!hex || typeof tint !== 'number' || !isFinite(tint) || tint === 0) return hex;
+        const n = parseInt(hex.slice(1), 16);
+        let r = ((n >> 16) & 255) / 255;
+        let g = ((n >> 8) & 255) / 255;
+        let b = (n & 255) / 255;
+        const max = Math.max(r, g, b), min = Math.min(r, g, b);
+        let h = 0, s = 0, l = (max + min) / 2;
+        if (max !== min) {
+          const d = max - min;
+          s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+          switch (max) {
+            case r: h = ((g - b) / d + (g < b ? 6 : 0)) / 6; break;
+            case g: h = ((b - r) / d + 2) / 6; break;
+            case b: h = ((r - g) / d + 4) / 6; break;
+          }
+        }
+        if (tint < 0) {
+          l = l * (1 + tint);
+        } else {
+          l = l * (1 - tint) + tint;
+        }
+        l = Math.max(0, Math.min(1, l));
+        function hue2rgb(p, q, t) {
+          if (t < 0) t += 1;
+          if (t > 1) t -= 1;
+          if (t < 1/6) return p + (q - p) * 6 * t;
+          if (t < 1/2) return q;
+          if (t < 2/3) return p + (q - p) * (2/3 - t) * 6;
+          return p;
+        }
+        if (s === 0) {
+          r = g = b = l;
+        } else {
+          const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+          const p = 2 * l - q;
+          r = hue2rgb(p, q, h + 1/3);
+          g = hue2rgb(p, q, h);
+          b = hue2rgb(p, q, h - 1/3);
+        }
+        const toHex = function (v) {
+          return Math.round(Math.max(0, Math.min(255, v * 255))).toString(16).padStart(2, '0');
+        };
+        return '#' + toHex(r) + toHex(g) + toHex(b);
+      }
+
+      function luminance(hex) {
+        if (!hex) return 1;
+        const n = parseInt(hex.slice(1), 16);
+        const r = ((n >> 16) & 255) / 255;
+        const g = ((n >> 8) & 255) / 255;
+        const b = (n & 255) / 255;
+        const lin = function (c) { return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+      }
+
+      function resolveColorNode(node, themeColors) {
+        if (!node) return null;
+        if (node.rgb) {
+          const rgb = normalizeHex(node.rgb);
+          if (rgb) return applyTint(rgb, node.tint);
+        }
+        if (node.theme !== undefined && node.theme !== null && node.theme !== '') {
+          const idx = parseInt(node.theme, 10);
+          if (isFinite(idx) && idx >= 0 && idx < themeColors.length) {
+            const base = themeColors[idx];
+            if (base) return applyTint(base, node.tint);
+          }
+        }
+        if (node.indexed !== undefined && node.indexed !== null && node.indexed !== '') {
+          const idx = parseInt(node.indexed, 10);
+          // 64/65 are system automatic foreground/background
+          if (isFinite(idx) && idx >= 0 && idx < INDEXED_COLORS.length) {
+            return applyTint(INDEXED_COLORS[idx], node.tint);
+          }
+        }
+        return null;
+      }
+
+      function parseColorFromXmlElement(el) {
+        if (!el) return null;
+        const obj = {};
+        const rgb = el.getAttribute('rgb');
+        const theme = el.getAttribute('theme');
+        const indexed = el.getAttribute('indexed');
+        const tint = el.getAttribute('tint');
+        if (rgb) obj.rgb = rgb;
+        if (theme !== null) obj.theme = theme;
+        if (indexed !== null) obj.indexed = indexed;
+        if (tint !== null) {
+          const t = parseFloat(tint);
+          if (isFinite(t)) obj.tint = t;
+        }
+        return (obj.rgb || obj.theme !== undefined || obj.indexed !== undefined) ? obj : null;
+      }
+
+      function getChildByLocalName(parent, name) {
+        if (!parent || !parent.children) return null;
+        for (let i = 0; i < parent.children.length; i++) {
+          const c = parent.children[i];
+          if (c.localName === name || c.tagName === name) return c;
+        }
+        return null;
+      }
+
+      function getChildrenByLocalName(parent, name) {
+        const out = [];
+        if (!parent || !parent.children) return out;
+        for (let i = 0; i < parent.children.length; i++) {
+          const c = parent.children[i];
+          if (c.localName === name || c.tagName === name) out.push(c);
+        }
+        return out;
+      }
+
+      function resolveZipPath(baseDir, target) {
+        if (!target) return '';
+        if (target.startsWith('/')) return target.slice(1);
+        const parts = (baseDir ? baseDir.split('/') : []).concat(target.split('/'));
+        const resolved = [];
+        for (let i = 0; i < parts.length; i++) {
+          const p = parts[i];
+          if (!p || p === '.') continue;
+          if (p === '..') resolved.pop();
+          else resolved.push(p);
+        }
+        return resolved.join('/');
+      }
+
+      async function extractXlsxStyles(buffer) {
+        if (!window.JSZip || typeof DOMParser === 'undefined') return null;
+        let zip;
+        try {
+          zip = await window.JSZip.loadAsync(buffer);
+        } catch (_) {
+          return null; // Not a zip (e.g. legacy binary .xls)
+        }
+        const parser = new DOMParser();
+        const themeColors = DEFAULT_THEME_COLORS.slice();
+
+        // 1. Parse theme1.xml palette (OOXML swaps lt1/dk1 order vs Excel theme index 0/1)
+        const themeFile = zip.file('xl/theme/theme1.xml');
+        if (themeFile) {
+          try {
+            const themeXml = await themeFile.async('string');
+            const themeDoc = parser.parseFromString(themeXml, 'application/xml');
+            const clrScheme = themeDoc.getElementsByTagNameNS('*', 'clrScheme')[0]
+              || themeDoc.getElementsByTagName('a:clrScheme')[0];
+            if (clrScheme) {
+              const slotMap = {
+                lt1: 0, dk1: 1, lt2: 2, dk2: 3,
+                accent1: 4, accent2: 5, accent3: 6, accent4: 7, accent5: 8, accent6: 9,
+                hlink: 10, folHlink: 11
+              };
+              for (let i = 0; i < clrScheme.children.length; i++) {
+                const slot = clrScheme.children[i];
+                const idx = slotMap[slot.localName || slot.tagName];
+                if (idx === undefined) continue;
+                const srgb = getChildByLocalName(slot, 'srgbClr');
+                const sys = getChildByLocalName(slot, 'sysClr');
+                const hex = normalizeHex(
+                  (srgb && srgb.getAttribute('val')) || (sys && (sys.getAttribute('lastClr') || sys.getAttribute('val')))
+                );
+                if (hex) themeColors[idx] = hex;
+              }
+            }
+          } catch (_) {}
+        }
+
+        // 2. Parse xl/styles.xml (fonts, fills, cellXfs)
+        const stylesFile = zip.file('xl/styles.xml');
+        if (!stylesFile) return null;
+        const stylesXml = await stylesFile.async('string');
+        const stylesDoc = parser.parseFromString(stylesXml, 'application/xml');
+
+        const fonts = [];
+        const fontsEl = getChildByLocalName(stylesDoc.documentElement, 'fonts');
+        getChildrenByLocalName(fontsEl, 'font').forEach(function (fEl) {
+          const colorEl = getChildByLocalName(fEl, 'color');
+          const color = resolveColorNode(parseColorFromXmlElement(colorEl), themeColors);
+          const boldEl = getChildByLocalName(fEl, 'b');
+          const italicEl = getChildByLocalName(fEl, 'i');
+          const bold = !!boldEl && boldEl.getAttribute('val') !== '0' && boldEl.getAttribute('val') !== 'false';
+          const italic = !!italicEl && italicEl.getAttribute('val') !== '0' && italicEl.getAttribute('val') !== 'false';
+          fonts.push({ color: color, bold: bold, italic: italic });
+        });
+
+        const fills = [];
+        const fillsEl = getChildByLocalName(stylesDoc.documentElement, 'fills');
+        getChildrenByLocalName(fillsEl, 'fill').forEach(function (fillEl) {
+          const pf = getChildByLocalName(fillEl, 'patternFill');
+          let bg = null;
+          if (pf) {
+            const pt = pf.getAttribute('patternType') || '';
+            if (pt && pt !== 'none') {
+              const fgEl = getChildByLocalName(pf, 'fgColor');
+              const bgEl = getChildByLocalName(pf, 'bgColor');
+              bg = resolveColorNode(parseColorFromXmlElement(fgEl), themeColors)
+                || resolveColorNode(parseColorFromXmlElement(bgEl), themeColors);
+            }
+          }
+          fills.push({ bg: bg });
+        });
+
+        const cellXfs = [];
+        const xfsEl = getChildByLocalName(stylesDoc.documentElement, 'cellXfs');
+        getChildrenByLocalName(xfsEl, 'xf').forEach(function (xfEl) {
+          const fontId = parseInt(xfEl.getAttribute('fontId') || '-1', 10);
+          const fillId = parseInt(xfEl.getAttribute('fillId') || '-1', 10);
+          const font = (fontId >= 0 && fontId < fonts.length) ? fonts[fontId] : null;
+          const fill = (fillId >= 0 && fillId < fills.length) ? fills[fillId] : null;
+          let bg = (fill && fill.bg) ? fill.bg : null;
+          let fg = (font && font.color) ? font.color : null;
+          // Ignore default pure-white fill so dark mode stays clean on unstyled cells
+          if (bg === '#ffffff') bg = null;
+          // Ignore default pure-black font on uncolored cells so dark mode text stays readable
+          if (!bg && fg === '#000000') fg = null;
+          cellXfs.push({
+            bg: bg,
+            fg: fg,
+            bold: !!(font && font.bold),
+            italic: !!(font && font.italic)
+          });
+        });
+
+        // 3. Map workbook sheet names -> worksheet XML paths
+        const wbFile = zip.file('xl/workbook.xml');
+        const relsFile = zip.file('xl/_rels/workbook.xml.rels');
+        if (!wbFile || !relsFile) return null;
+
+        const wbDoc = parser.parseFromString(await wbFile.async('string'), 'application/xml');
+        const relsDoc = parser.parseFromString(await relsFile.async('string'), 'application/xml');
+        const ridToTarget = {};
+        const rels = relsDoc.getElementsByTagNameNS('*', 'Relationship');
+        for (let i = 0; i < rels.length; i++) {
+          const id = rels[i].getAttribute('Id');
+          const target = rels[i].getAttribute('Target');
+          if (id && target) ridToTarget[id] = resolveZipPath('xl', target);
+        }
+
+        const sheetStyles = new Map();
+        let hasAnyColors = false;
+        const sheetsEl = getChildByLocalName(wbDoc.documentElement, 'sheets');
+        const sheetNodes = getChildrenByLocalName(sheetsEl, 'sheet');
+        const cellTagRe = /<c\b([^>]*)>/g;
+        const refAttrRe = /\br="([A-Z]+[0-9]+)"/;
+        const sAttrRe = /\bs="([0-9]+)"/;
+
+        for (let i = 0; i < sheetNodes.length; i++) {
+          const sn = sheetNodes[i];
+          const name = sn.getAttribute('name');
+          const rid = sn.getAttribute('r:id') || sn.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+          const path = rid && ridToTarget[rid];
+          if (!name || !path) continue;
+          const wsFile = zip.file(path);
+          if (!wsFile) continue;
+          const xml = await wsFile.async('string');
+          const map = new Map();
+          cellTagRe.lastIndex = 0;
+          let m;
+          while ((m = cellTagRe.exec(xml)) !== null) {
+            const attrs = m[1];
+            const sm = sAttrRe.exec(attrs);
+            if (!sm) continue;
+            const xf = cellXfs[parseInt(sm[1], 10)];
+            if (!xf || (!xf.bg && !xf.fg && !xf.bold && !xf.italic)) continue;
+            const rm = refAttrRe.exec(attrs);
+            if (!rm) continue;
+            map.set(rm[1], xf);
+            if (xf.bg || xf.fg) hasAnyColors = true;
+          }
+          if (map.size > 0) sheetStyles.set(name, map);
+        }
+
+        return { sheetStyles: sheetStyles, hasAnyColors: hasAnyColors, themeColors: themeColors };
+      }
+
+      function getCellStyleFromSheetJs(cell, themeColors) {
+        if (!cell || !cell.s) return null;
+        const s = cell.s;
+        if (s.patternType && s.patternType === 'none') return null;
+        const colors = themeColors || DEFAULT_THEME_COLORS;
+        let bg = resolveColorNode(s.fgColor, colors) || resolveColorNode(s.bgColor, colors);
+        if (bg === '#ffffff') bg = null;
+        if (!bg) return null;
+        return { bg: bg, fg: null, bold: false, italic: false };
+      }
+
+      function updateColorToggleUi() {
+        appEl.classList.toggle('show-colors', showColors);
+        if (!hasWorkbookColors) {
+          colorToggleBtn.style.display = 'none';
+          return;
+        }
+        colorToggleBtn.style.display = 'inline-flex';
+        colorToggleBtn.classList.toggle('active', showColors);
+        colorToggleBtn.setAttribute('aria-pressed', showColors ? 'true' : 'false');
+        colorToggleLabel.textContent = showColors ? 'Colors' : 'Colors off';
+      }
+
+      colorToggleBtn.onclick = function () {
+        showColors = !showColors;
+        updateColorToggleUi();
+      };
 
       function reportFatal(msg) {
         statusEl.style.display = 'block';
@@ -305,8 +713,10 @@
         rootStyle.setProperty('--cell-font-size', (13 * userScale).toFixed(2) + 'px');
         rootStyle.setProperty('--hdr-font-size', (11 * userScale).toFixed(2) + 'px');
         rootStyle.setProperty('--cell-pad-y', Math.max(3, 6 * userScale).toFixed(2) + 'px');
-        rootStyle.setProperty('--cell-pad-x', Math.max(4, 8 * userScale).toFixed(2) + 'px');
-        rootStyle.setProperty('--cell-max-w', Math.round(280 * userScale) + 'px');
+        rootStyle.setProperty('--cell-pad-x', Math.max(5, 10 * userScale).toFixed(2) + 'px');
+        rootStyle.setProperty('--cell-min-w', Math.max(28, Math.round(48 * userScale)) + 'px');
+        rootStyle.setProperty('--cell-max-w', Math.round(320 * userScale) + 'px');
+        rootStyle.setProperty('--cell-wrap-min-w', Math.max(76, Math.round(110 * userScale)) + 'px');
         rootStyle.setProperty('--row-hdr-w', Math.max(28, Math.round(44 * userScale)) + 'px');
 
         if (preserveScrollRatio) {
@@ -545,6 +955,30 @@
             if (cell) {
               formatted = (typeof cell.w === 'string') ? cell.w : (cell.v != null ? String(cell.v) : '');
               if (cell.t === 'n') td.classList.add('num');
+              if (formatted.indexOf('\n') !== -1 || formatted.length > 36) {
+                td.classList.add('wrap');
+              }
+            }
+            const sheetStyleMap = workbookStyleData && workbookStyleData.sheetStyles.get(sheetName);
+            const cellStyle = (sheetStyleMap && sheetStyleMap.get(addr))
+              || getCellStyleFromSheetJs(cell, workbookStyleData && workbookStyleData.themeColors);
+            if (cellStyle) {
+              if (cellStyle.bg) {
+                td.style.setProperty('--cell-bg', cellStyle.bg);
+                td.classList.add('has-bg');
+                if (cellStyle.fg) {
+                  td.style.setProperty('--cell-fg', cellStyle.fg);
+                } else {
+                  // Auto-pick high-contrast text color when Excel fill has no explicit font color
+                  td.style.setProperty('--cell-fg', luminance(cellStyle.bg) > 0.45 ? '#0f172a' : '#f8fafc');
+                }
+                td.classList.add('has-fg');
+              } else if (cellStyle.fg) {
+                td.style.setProperty('--cell-fg', cellStyle.fg);
+                td.classList.add('has-fg');
+              }
+              if (cellStyle.bold) td.classList.add('is-bold');
+              if (cellStyle.italic) td.classList.add('is-italic');
             }
             if (searchTerm && formatted.toLowerCase().includes(searchTerm)) {
               td.classList.add('match');
@@ -632,18 +1066,41 @@
         });
       }
 
+      window.setShowColors = function (enabled) {
+        showColors = !!enabled;
+        updateColorToggleUi();
+      };
+
       async function boot() {
         try {
           if (!token) throw new Error('Missing workbook token');
           const buffer = await loadWorkbookBuffer('/doc/' + encodeURIComponent(token));
           if (!window.XLSX) throw new Error('SheetJS engine failed to load');
-          workbook = XLSX.read(new Uint8Array(buffer), { type: 'array', dense: false });
+          workbook = XLSX.read(new Uint8Array(buffer), { type: 'array', dense: false, cellStyles: true });
           if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
             throw new Error('No worksheets found in workbook.');
+          }
+          workbookStyleData = await extractXlsxStyles(buffer).catch(function () { return null; });
+          hasWorkbookColors = !!(workbookStyleData && workbookStyleData.hasAnyColors);
+          if (!hasWorkbookColors) {
+            // Check SheetJS fallback styles (e.g. legacy .xls)
+            outer: for (let si = 0; si < workbook.SheetNames.length; si++) {
+              const ws = workbook.Sheets[workbook.SheetNames[si]];
+              const keys = ws ? Object.keys(ws) : [];
+              for (let ki = 0; ki < keys.length; ki++) {
+                const k = keys[ki];
+                if (k.charCodeAt(0) === 33) continue;
+                if (getCellStyleFromSheetJs(ws[k], null)) {
+                  hasWorkbookColors = true;
+                  break outer;
+                }
+              }
+            }
           }
           activeSheetIdx = pickInitialSheetIndex(workbook);
           statusEl.style.display = 'none';
           toolbarEl.style.display = 'flex';
+          updateColorToggleUi();
           renderTabs();
           renderActiveSheet();
           const sheetCount = workbook.SheetNames.length;

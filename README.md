@@ -135,16 +135,16 @@ Requires **Android 8.0 (API 26)** or newer. Before installing a downloaded APK (
 
 ```bash
 # Linux
-sha256sum -c documents-viewer-v1.3.0-release.apk.sha256
+sha256sum -c documents-viewer-v1.3.1-release.apk.sha256
 
 # macOS
-shasum -a 256 -c documents-viewer-v1.3.0-release.apk.sha256
+shasum -a 256 -c documents-viewer-v1.3.1-release.apk.sha256
 ```
 
 ```powershell
 # Windows (PowerShell)
-Get-FileHash .\documents-viewer-v1.3.0-release.apk -Algorithm SHA256
-Get-Content .\documents-viewer-v1.3.0-release.apk.sha256
+Get-FileHash .\documents-viewer-v1.3.1-release.apk -Algorithm SHA256
+Get-Content .\documents-viewer-v1.3.1-release.apk.sha256
 ```
 
 ---
